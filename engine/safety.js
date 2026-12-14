@@ -1,0 +1,110 @@
+(function (root, name, factory) {
+  const need = (n) => (typeof module === 'object' && module.exports) ? require(n.path) : root.A360[n.name];
+  const mod = factory(need);
+  if (typeof module === 'object' && module.exports) module.exports = mod;
+  else { root.A360 = root.A360 || {}; root.A360[name] = mod; }
+})(typeof self !== 'undefined' ? self : this, 'safety', function (need) {
+  const energy = need({ name: 'energy', path: '../domain/energy.js' });
+  const season = need({ name: 'season', path: '../domain/season.js' });
+  const MAX_DEFICIT = 500;
+  const DAY_MS = 86400000;
+  const TRIMESTER_KCAL = { 1: 0, 2: 250, 3: 500 };
+
+  const TEXT = {
+    pregnant: 'Schwanger: kein Defizit. Zuschlag im 2. Trimester 250 kcal, im 3. Trimester 500 kcal. Bitte Ernährung und Training ärztlich begleiten lassen.',
+    lactating: 'Stillzeit: kein Defizit. Etwa 600 kcal pro Tag zusätzlich, dazu der Bedarf fürs Training.',
+    checkup: 'Im Check-up hast du Schwangerschaft oder Geburt angegeben: kein Defizit. Trage die Details unter Körperdaten ein, damit der Zuschlag stimmt.',
+    trimester: 'Gib das Trimester an, damit der Zuschlag stimmt.',
+    postpartum: 'Nach der Geburt: Wiedereinstieg Schritt für Schritt – zuerst Beckenboden, dann Rumpf, dann Gewichte. Sprünge und schwere Lasten frühestens ab Woche 6.',
+    cesarean: ' Nach Kaiserschnitt Bauchtraining erst nach 6 Wochen.',
+    minor: 'Unter 18: kein Defizit und kein Überschuss, der Körper wächst noch.',
+    reds: 'Warnzeichen für zu wenig Energie angegeben: Defizit beenden und ärztlich abklären lassen.',
+    season: 'In der Saison kein Defizit. Abnehmen besser in der Vorbereitung oder Pause.',
+    taper: 'Taper vor deinem Wettkampf: Die App schlägt kein Defizit vor, damit du mit vollen Energiespeichern und erholt startest.',
+    injury: 'Verletzung eingetragen: Eiweiß im oberen Bereich halten, kein großes Defizit. Lass die Verletzung abklären.',
+  };
+
+  function dayNumber(iso) {
+    const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(String(iso));
+    if (!m) return NaN;
+    return Math.round(Date.UTC(+m[1], +m[2] - 1, +m[3]) / DAY_MS);
+  }
+
+  function blocksMaxEfforts(setupProfile) {
+    const h = setupProfile && setupProfile.health;
+    return !!(h && Array.isArray(h.answers) && h.answers[3] === true && !h.clearedAt);
+  }
+
+  function evaluate(input, dateIso) {
+    const { nutrition, setupProfile, injuryActive } = input || {};
+    const n = nutrition || {};
+    const reasons = [];
+    const notes = [];
+    let noDeficit = false;
+    let noSurplus = false;
+    let extraKcal = 0;
+    let pregnant = false;
+
+    const life = n.lifeStage;
+    if (life && life.pregnant) {
+      pregnant = true;
+      noDeficit = true;
+      noSurplus = true;
+      reasons.push({ id: 'S1', text: TEXT.pregnant, sources: ['femaleAthlete', 'wowdzia2023'] });
+      if (TRIMESTER_KCAL[life.trimester] === undefined) {
+        notes.push({ id: 'S1t', text: TEXT.trimester, sources: [] });
+      } else {
+        extraKcal += TRIMESTER_KCAL[life.trimester];
+      }
+    }
+    if (life && life.lactating) {
+      noDeficit = true;
+      noSurplus = true;
+      extraKcal += 600;
+      reasons.push({ id: 'S1', text: TEXT.lactating, sources: ['femaleAthlete'] });
+    }
+    if (life && life.birthDate) {
+      const diff = dayNumber(dateIso) - dayNumber(life.birthDate);
+      if (diff >= 0 && diff <= 182) {
+        noDeficit = true;
+        notes.push({ id: 'S1b', text: TEXT.postpartum + (life.cesarean ? TEXT.cesarean : ''), sources: ['femaleAthlete'] });
+      }
+    }
+
+    const a5 = setupProfile && setupProfile.health && setupProfile.health.answers && setupProfile.health.answers[5] === true;
+    if (a5) {
+      noDeficit = true;
+      noSurplus = true;
+      if (!reasons.some((x) => x.id === 'S1')) reasons.push({ id: 'S1', text: TEXT.checkup, sources: ['femaleAthlete', 'wowdzia2023'] });
+    }
+
+    const birthYear = n.body && n.body.birthYear;
+    if (typeof birthYear === 'number' && Number.isFinite(birthYear) && energy.ageOn(birthYear, dateIso) < 18) {
+      noDeficit = true;
+      noSurplus = true;
+      reasons.push({ id: 'S2', text: TEXT.minor, sources: ['istG'] });
+    }
+
+    const r = n.redsFlags;
+    if (r && (r.periodMissing || r.oftenInjuredOrIll || r.alwaysExhausted)) {
+      noDeficit = true;
+      reasons.push({ id: 'S4', text: TEXT.reds, sources: ['mountjoy2023'] });
+    }
+
+    if (setupProfile && setupProfile.sport && setupProfile.sport.phase === 'season') {
+      noDeficit = true;
+      reasons.push({ id: 'S7', text: TEXT.season, sources: ['garthe2011'] });
+    }
+    const events = setupProfile && setupProfile.sport && setupProfile.sport.events;
+    if (!reasons.some((x) => x.id === 'S7') && Array.isArray(events) && dateIso && season.inTaper(events, dateIso)) {
+      noDeficit = true;
+      reasons.push({ id: 'S7', text: TEXT.taper, sources: ['garthe2011'] });
+    }
+
+    if (injuryActive) notes.push({ id: 'S8', text: TEXT.injury, sources: [] });
+
+    return { noDeficit, noSurplus, extraKcal, pregnant, reasons, notes, blockMaxEfforts: blocksMaxEfforts(setupProfile) };
+  }
+
+  return { evaluate, blocksMaxEfforts, MAX_DEFICIT };
+});

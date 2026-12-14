@@ -1,6 +1,8 @@
 /* Athletik360 v2: IndexedDB persistence layer, no network dependency. */
 const StorageV2 = (() => {
-  const DB_NAME = 'athletik360_v2';
+  // Testversion: eigener Speichername, sieht die echten Daten nie.
+  const TEST = true;
+  const DB_NAME = 'athletik360_test_v2';
   const DB_VERSION = 1;
   let connection;
   function request(req) {return new Promise((resolve,reject)=>{req.onsuccess=()=>resolve(req.result);req.onerror=()=>reject(req.error||new Error('IndexedDB-Fehler'));});}
@@ -38,6 +40,7 @@ const StorageV2 = (() => {
   }
   async function migrateLegacy(){
     await open();
+    if(TEST)return; // Testversion übernimmt nie alte Schlüssel aus localStorage
     const initialized=await get('initialized');
     if(initialized)return;
     const read=(key,fallback)=>{try{const v=localStorage.getItem(key);return v?JSON.parse(v):fallback;}catch{return fallback;}};
@@ -56,7 +59,14 @@ const StorageV2 = (() => {
     if(previous===date)return;
     await snapshot('daily-'+date,{sessions,markers});
     await put('lastDailySnapshot',date);
+    try{await pruneDaily(14)}catch(e){}
+  }
+  // Stufe 1: nur die letzten 14 täglichen Sicherungen behalten; Sicherungen vor Import oder Migration bleiben.
+  async function pruneDaily(keep){
+    const all=await listSnapshots(),daily=all.filter(x=>typeof x.reason==='string'&&x.reason.startsWith('daily-')).sort((a,b)=>b.reason.localeCompare(a.reason));
+    const drop=daily.slice(Math.max(0,keep));if(!drop.length)return 0;
+    await transaction('snapshots','readwrite',st=>{for(const x of drop)st.delete(x.id)});return drop.length;
   }
   async function listSnapshots(){await open();return request(connection.transaction('snapshots','readonly').objectStore('snapshots').getAll());}
-  return {open,get,put,putMany,snapshot,migrateLegacy,dailySnapshot,listSnapshots};
+  return {DB_NAME,open,get,put,putMany,snapshot,migrateLegacy,dailySnapshot,listSnapshots,pruneDaily};
 })();

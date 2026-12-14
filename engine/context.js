@@ -1,0 +1,119 @@
+(function (root, name, factory) {
+  const need = (n) => (typeof module === 'object' && module.exports) ? require(n.path) : root.A360[n.name];
+  const mod = factory(need);
+  if (typeof module === 'object' && module.exports) module.exports = mod;
+  else { root.A360 = root.A360 || {}; root.A360[name] = mod; }
+})(typeof self !== 'undefined' ? self : this, 'context', function (need) {
+  const energy = need({ name: 'energy', path: '../domain/energy.js' });
+  const trend = need({ name: 'trend', path: '../domain/trend.js' });
+  const macros = need({ name: 'macros', path: '../domain/macros.js' });
+  const workouts = need({ name: 'workouts', path: '../domain/workouts.js' });
+  const load = need({ name: 'load', path: '../domain/load.js' });
+  const regeneration = need({ name: 'regeneration', path: '../domain/regeneration.js' });
+  const safety = need({ name: 'safety', path: './safety.js' });
+  const energyRules = need({ name: 'energyRules', path: './rules/energy.js' });
+  const resolver = need({ name: 'resolver', path: './resolver.js' });
+
+  const fin = (x) => typeof x === 'number' && Number.isFinite(x);
+  const clamp = (x, lo, hi) => Math.min(hi, Math.max(lo, x));
+
+  function shiftDay(iso, days) {
+    const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(iso));
+    if (!m) return iso;
+    return new Date(Date.UTC(+m[1], +m[2] - 1, +m[3] + days)).toISOString().slice(0, 10);
+  }
+  function validBody(b) {
+    return !!b && fin(b.heightCm) && fin(b.birthYear) && fin(b.pal) && (b.sex === 'f' || b.sex === 'm');
+  }
+
+  function build(input, dateIso) {
+    const { nutrition, setupProfile, markers, sessions, planned } = input || {};
+    const b = nutrition && nutrition.body;
+    const missing = [];
+    const bodyOk = validBody(b);
+    if (!bodyOk) missing.push('body');
+    const w = trend.weightFor(markers, dateIso);
+    if (!w) missing.push('weight');
+
+    const safe = safety.evaluate(input, dateIso);
+    const rate = trend.weightRate(markers, dateIso);
+    const ctx = { person: null, energy: null, macros: null, trend: rate, safety: safe, recommendations: [], missing, ev: null };
+    if (bodyOk) {
+      ctx.person = { age: energy.ageOn(b.birthYear, dateIso), weightKg: w ? w.kg : null, weightSource: w ? w.source : null };
+    }
+    if (missing.length) return ctx;
+
+    const age = ctx.person.age;
+    const kg = w.kg;
+    const bf = trend.bodyFatFor(markers, dateIso);
+    const ffmKg = bf && !safe.pregnant ? kg * (1 - bf.pct / 100) : null;
+    const bm = energy.bmr({ kg, heightCm: b.heightCm, age, sex: b.sex, ffmKg });
+    const palD = energy.palBonusDetail(sessions, dateIso, { countsAsSession: workouts.countsAsSession, minutes: workouts.minutes, isWalkWithoutEffort: load.isWalkWithoutEffort });
+    const bonus = palD.bonus;
+    // Stufe 1: Zuschlag in kcal auf 50 gerundet; Vergleich mit gestern nennt den Grund einer Änderung.
+    const r50 = (x) => Math.round(x / 50) * 50;
+    const bonusKcal = r50(bm.kcal * bonus);
+    const prevBonus = energy.palBonus(sessions, shiftDay(dateIso, -1), { countsAsSession: workouts.countsAsSession, minutes: workouts.minutes, isWalkWithoutEffort: load.isWalkWithoutEffort });
+    const prevKcal = r50(bm.kcal * prevBonus);
+    const bonusDelta = bonusKcal - prevKcal;
+    const tdee = bm.kcal * b.pal + bonusKcal;
+
+    const goal = setupProfile && setupProfile.goal;
+    const wl = nutrition.weightLoss;
+    let mode = 'maintain';
+    if (wl && !safe.noDeficit) mode = 'deficit';
+    else if (goal === 'hypertrophy' && !wl && !safe.noSurplus) mode = 'surplus';
+
+    let deficit = 0;
+    if (mode === 'deficit') {
+      const pct = (goal === 'hypertrophy' || goal === 'sport') ? 0.5 : 0.7;
+      const adjust = fin(wl.adjustKcal) ? wl.adjustKcal : 0;
+      deficit = clamp(clamp(kg * pct / 100 * 7700 / 7, 0, safety.MAX_DEFICIT) - adjust, 0, safety.MAX_DEFICIT);
+    }
+    const base = mode === 'deficit' ? tdee - deficit : mode === 'surplus' ? tdee * 1.10 + (nutrition.gain && fin(nutrition.gain.adjustKcal) ? nutrition.gain.adjustKcal : 0) : tdee;
+    const target = base + safe.extraKcal;
+
+    ctx.energy = {
+      bmr: bm.kcal, method: bm.method, pal: b.pal, palBonus: bonus, palBonusKcal: bonusKcal, bonusChange: null, palBonusLegacy: palD.legacyBonus, palBonusLegacyKcal: r50(bm.kcal * palD.legacyBonus), tdee, mode, deficit,
+      surplusRange: mode === 'surplus' ? [1.1, 1.2] : null,
+      bodyFatPct: bm.method === 'cunningham' ? bf.pct : null,
+      ffmKg: bm.method === 'cunningham' ? ffmKg : null,
+      extraKcal: safe.extraKcal, target, kind: 'Startwert (Schätzung)',
+    };
+    // Im Überschuss wirkt der Zuschlag mal 1,1 auf das Energieziel.
+    if (bonusDelta) ctx.energy.bonusChange = { deltaKcal: bonusDelta, deltaTargetKcal: Math.round(bonusDelta * (mode === 'surplus' ? 1.1 : 1)) };
+    // Energieverfügbarkeit: nur Hinweis, ändert das Energieziel nie. Nicht bei S1 oder S2.
+    const s1s2 = (x) => x && typeof x.id === 'string' && (x.id.startsWith('S1') || x.id === 'S2');
+    const noEv = (safe.reasons || []).some(s1s2) || (safe.notes || []).some(s1s2) || safe.pregnant || age < 18;
+    ctx.r3Allowed = !noEv;
+    // Bei Warnzeichen für zu wenig Energie (S4) keine Zahl, nur Sicherheitstext und Gesundheitsfragen.
+    const s4 = (safe.reasons || []).some((r) => r && r.id === 'S4');
+    if (!noEv && !s4) {
+      const evIn = { targetKcal: target, ffmKg, sessions, todayIso: dateIso, bmrKcalPerDay: bm.kcal, sex: b.sex };
+      const wk = fin(ffmKg) && ffmKg > 0 ? regeneration.evWeek(evIn) : null;
+      ctx.ev = wk
+        ? { value: wk.value, sex: b.sex, lowHint: regeneration.evLowHint(evIn), band: regeneration.evBand(wk.value, b.sex), missingReason: false }
+        : { value: null, sex: b.sex, lowHint: false, band: null, missingReason: true };
+    }
+    const protein = macros.protein(kg, { pregnant: safe.pregnant });
+    const fatMinG = macros.fatMin(target);
+    const pl = planned && typeof planned === 'object' ? planned : null;
+    const dt = load.dayType(sessions, dateIso, pl ? { minutes: pl.minutes, strengthOnly: pl.strengthOnly === true } : null);
+    ctx.day = Object.assign({}, dt, { planName: pl && typeof pl.name === 'string' && pl.name ? pl.name : null, sessions: load.todaySessions(sessions, dateIso) });
+    const carbs = macros.carbs(kg, dt.type, target - protein.min * 4 - fatMinG * 9);
+    ctx.macros = { protein, fatMinG, carbs };
+    ctx.recommendations = resolver.resolve(energyRules.evaluate(ctx, input, dateIso), safe);
+    return ctx;
+  }
+
+  let cache = null;
+  function get(input, dateIso, version) {
+    const key = dateIso + '|' + version;
+    if (cache && cache.key === key) return cache.ctx;
+    const ctx = build(input, dateIso);
+    cache = { key, ctx };
+    return ctx;
+  }
+
+  return { build, get };
+});

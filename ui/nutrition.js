@@ -1,0 +1,372 @@
+(function (root, name, factory) {
+  const need = (n) => (typeof module === 'object' && module.exports) ? require(n.path) : root.A360[n.name];
+  const mod = factory(need);
+  if (typeof module === 'object' && module.exports) module.exports = mod;
+  else { root.A360 = root.A360 || {}; root.A360[name] = mod; }
+})(typeof self !== 'undefined' ? self : this, 'nutritionUI', function (need) {
+  const explain = need({ name: 'explain', path: '../engine/explain.js' });
+  const goal = need({ name: 'goal', path: '../domain/goal.js' });
+
+  const esc = (s) => String(s == null ? '' : s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+  const num = (x) => Number(x).toLocaleString('de-DE');
+  const num1 = (x) => Number(Number(x).toFixed(1)).toLocaleString('de-DE');
+  const DAY_MS = 86400000;
+  const dayNumber = (iso) => {
+    const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(String(iso));
+    return m ? Math.round(Date.UTC(+m[1], +m[2] - 1, +m[3]) / DAY_MS) : NaN;
+  };
+
+  const dateDe = (iso) => { const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(String(iso)); return m ? `${m[3]}.${m[2]}.${m[1].slice(2)}` : ''; };
+
+  function goalHTML(ctx, nutrition, dateIso) {
+    const wl = nutrition && nutrition.weightLoss;
+    if (!wl || !Number.isFinite(wl.targetKg) || !wl.targetDate) return '';
+    const kg = ctx && ctx.person && ctx.person.weightKg;
+    if (!Number.isFinite(kg)) return '';
+    // Sperrt die Sicherheit ein Defizit (z. B. Schwangerschaft, Warnzeichen), keine Ziel- und Tempo-Aussage.
+    if (ctx.safety && ctx.safety.noDeficit) return '';
+    const p = goal.pace(kg, wl.targetKg, dateIso, wl.targetDate);
+    const g = `${num1(wl.targetKg)} kg`;
+    const line = (t) => `<p class="nutri-line">${esc(t)}</p>`;
+    let out = '';
+    if (p.status === 'invalid') out = line('Das gespeicherte Zieldatum ist ungültig. Trag unter „Angaben ändern“ ein neues Datum ein.');
+    else if (p.status === 'reached') out = line(`Ziel ${g} erreicht. Glückwunsch!`);
+    else if (p.status === 'past') out = line('Das Zieldatum ist vorbei. Trag ein neues Datum ein, wenn du weitermachen willst.');
+    else if (p.status === 'slow' || p.status === 'ok' || p.status === 'tooFast') {
+      const head = `Ziel: ${g} bis ${dateDe(wl.targetDate)}.`;
+      const x = num1(p.neededPct);
+      // Tempo-Stufen sind eine Praxisregel (siehe Quellen); bewusst ohne Gedankenstrich.
+      if (p.status === 'slow') out = line(`${head} Dafür brauchst du etwa ${x} % pro Woche: sehr langsam, im Bereich der Tagesschwankungen.`);
+      else if (p.status === 'ok') out = line(`${head} Dafür brauchst du etwa ${x} % pro Woche: gesundes Tempo.`);
+      else out = line(`${head} Dafür bräuchtest du etwa ${x} % pro Woche: zu schnell, das Risiko für Muskelverlust steigt. Mit 1 % pro Woche erreichst du das Ziel etwa am ${dateDe(p.dateAt1Pct)}.`);
+      if (dayNumber(wl.targetDate) - dayNumber(dateIso) < 28) out += `<p class="hint nutri-hint">${esc('Bis zum Zieldatum sind es weniger als 4 Wochen. So kurz schwankt das Gewicht stark, das Tempo ist nur grob.')}</p>`;
+      const r = ctx.trend && ctx.trend.pctPerWeek;
+      if (Number.isFinite(r)) out += line(`Aktuell: etwa ${(r < 0 ? '−' : r > 0 ? '+' : '')}${num1(Math.abs(r))} % pro Woche.`);
+    }
+    if (!out) return '';
+    return out + '<p class="hint nutri-hint">Das Ziel ändert dein Energieziel nicht. Die App bleibt beim gesunden Tempo.</p>';
+  }
+
+  const PAL = [
+    [1.4, 'Fast nur sitzend, kaum Bewegung in der Freizeit (z. B. Büro)'],
+    [1.6, 'Meist sitzend, zeitweise gehen oder stehen (z. B. Studium, Labor, Fahrer)'],
+    [1.8, 'Überwiegend gehen und stehen (z. B. Verkauf, Handwerk)'],
+    [2.1, 'Körperlich schwere Arbeit (z. B. Bau, Landwirtschaft)'],
+  ];
+  const FOOT = 'Die App ersetzt keine ärztliche oder ernährungstherapeutische Beratung.';
+
+  function recHTML(rec, shownHints) {
+    const w = explain.why(rec);
+    let reason = w.reason || '';
+    // Der Abgleich per Teilstring klappt nur, weil Hinweis und SAFE-Grund aus denselben TEXT-Konstanten stammen.
+    for (const t of shownHints || []) if (t) reason = reason.split(t).join(' ');
+    reason = reason.replace(/\s+/g, ' ').trim();
+    const why = reason ? `<details class="nutri-why"><summary>Warum?</summary><p class="hint">${esc(reason)}</p></details>` : '';
+    const rid = esc(rec.id);
+    const btns = rec.action ? `<div class="nutri-btns"><button type="button" class="primary" onclick="nutritionAccept('${rid}')">Übernehmen</button><button type="button" onclick="nutritionDismiss('${rid}')">Nicht jetzt</button></div>` : '';
+    return `<div class="nutri-rec"><p>${esc(rec.text)}</p>${btns}${why}</div>`;
+  }
+
+  const KIND_DE = { kraft: 'Krafttraining', cardio: 'Ausdauer', sonstiges: 'Sonstiges' };
+  const DAY_DE = { rest: 'Ruhetag', normal: 'normal (10 bis 119 Minuten)', long: 'lang (120 bis 179 Minuten)', veryLong: 'sehr lang (ab 180 Minuten)' };
+  const N2_TXT = 'Iss in den Stunden vor der Einheit eine Mahlzeit mit Kohlenhydraten.';
+  const N3_TXT = 'Bei langen Ausdauereinheiten helfen 30 bis 60 g Kohlenhydrate pro Stunde.';
+  const N3B_TXT = 'Ab 2,5 Stunden können bis zu 90 g pro Stunde sinnvoll sein.';
+  const F2_SHORT = 'Trink vor dem Training rechtzeitig, am besten schon einige Stunden vorher.';
+  const F2_TXT = 'Trink vor dem Training rechtzeitig, am besten schon einige Stunden vorher. Wiege dich vor und nach der Einheit: Mehr als 2 % Gewichtsverlust solltest du vermeiden. Gleiche den Verlust danach aus.';
+  // Z5: Einheiten mit geringer Anstrengung (x.low) lösen keine Tipps aus.
+  const hard = (x) => !x.low;
+
+  function todayLine(day) {
+    const list = Array.isArray(day.sessions) ? day.sessions : [];
+    if (list.length) {
+      const kinds = [];
+      for (const x of list) { const k = KIND_DE[x.type] || 'Sonstiges'; if (!kinds.includes(k)) kinds.push(k); }
+      let t = `Heute: ${kinds.join(' und ')}`;
+      if (day.minutes > 0) t += `, ${num(Math.round(day.minutes))} Min.`;
+      if (Number.isFinite(day.load)) t += `, Belastung ${num(Math.round(day.load))}`;
+      return t + '.';
+    }
+    if (day.planName) {
+      if (day.planned === true && day.minutes > 0) return `Heute geplant: Plan „${day.planName}“, etwa ${num(Math.round(day.minutes))} Min. Die Kohlenhydrate richten sich danach.`;
+      return `Heute geplant: Plan „${day.planName}“.`;
+    }
+    return 'Heute: Ruhetag. Nach dem Training passt die App die Kohlenhydrate an.';
+  }
+
+  function tipsHTML(ctx) {
+    const day = ctx.day;
+    if (!day) return '';
+    const kg = ctx.person && ctx.person.weightKg;
+    const tips = [];
+    const gram = Number.isFinite(kg) ? ` je etwa ${num(Math.round(kg * 0.25))} bis ${num(Math.round(kg * 0.4))} g` : '';
+    tips.push(`Verteile dein Eiweiß auf mindestens 4 Mahlzeiten, etwa alle 3 bis 4 Stunden,${gram || ' je etwa 0,25 bis 0,4 g pro kg Körpergewicht'}.`);
+    const list = Array.isArray(day.sessions) ? day.sessions : [];
+    // N2: ab lang, bei geplantem Plan mit bekannter Dauer und bei geplantem Plan ohne bekannte Dauer (Karte zeigt „Heute geplant: Plan“).
+    if (day.type === 'long' || day.type === 'veryLong' || day.planned === true || (!list.length && day.planName)) tips.push(N2_TXT);
+    const endu = list.filter((x) => x.type === 'cardio' && hard(x));
+    if (endu.some((x) => x.minutes >= 90)) tips.push(N3_TXT);
+    if (endu.some((x) => x.minutes >= 150)) tips.push(N3B_TXT);
+    // F2b: bei Warnzeichen für RED-S (S4) und unter 18 (S2) kein Wiegen und keine Gewichtsgrenze.
+    const short = !!(ctx.safety && (ctx.safety.reasons || []).some((r) => r.id === 'S4' || r.id === 'S2'));
+    if (endu.some((x) => x.minutes >= 60)) tips.push(short ? F2_SHORT : F2_TXT);
+    return `<details class="nutri-why"><summary>Tipps für heute</summary><ul class="nutri-src">${tips.map((t) => `<li>${esc(t)}</li>`).join('')}</ul></details>`;
+  }
+
+  function dayWhy(ctx) {
+    const day = ctx.day, c = ctx.macros && ctx.macros.carbs;
+    if (!day || !c) return '';
+    let t = `<li>Tagestyp: ${esc(DAY_DE[day.type] || DAY_DE.rest)}${day.planned === true ? ', geplant' : ''}</li>`;
+    const list = Array.isArray(day.sessions) ? day.sessions : [];
+    const eff = day.planned === true ? day.minutes : list.filter(hard).reduce((a, x) => a + x.minutes, 0);
+    if (day.strengthOnly && day.type === 'normal' && eff >= 120) t += '<li>Bei reinem Krafttraining höchstens normal.</li>';
+    const em = day.effectiveMinutes;
+    if (day.planned !== true && Number.isFinite(em) && ((day.minutes >= 120 && em < 120) || (day.minutes >= 180 && em < 180))) t += '<li>Einheiten mit Anstrengung 4 oder weniger zählen für lange Tage nicht mit.</li>';
+    if (Number.isFinite(c.target)) t += `<li>Ziel heute: etwa ${num(c.target)} g</li>`;
+    return t;
+  }
+
+  const R3_TEXT = 'Dein Defizit ist aktiv und deine Tagesform war an mehreren Tagen auffällig. Überlege, das Defizit um etwa 150 kcal zu verkleinern. Achte auf Warnzeichen: ständige Müdigkeit, häufige Infekte oder Verletzungen, bei Frauen ausbleibende Periode. Das ist keine Diagnose. Halten Beschwerden an, lass das ärztlich abklären.';
+
+  // D1 bis D3: Protokoll der Anpassungen (neueste zuerst, höchstens 50) und Rückgängig (nur der neueste angenommene Eintrag, bis 7 Tage).
+  const MAX_DECISIONS = 50, UNDO_DAYS = 7;
+  const targetKey = (ruleId) => (ruleId === 'E6g' ? 'gain' : 'weightLoss');
+  let decisionSeq = 0;
+  function newDecisionId(date) { decisionSeq += 1; return `${date}-${Date.now().toString(36)}-${decisionSeq}`; }
+
+  function recordDecision(nutrition, e) {
+    const entry = { id: e.id || newDecisionId(e.date), date: e.date, ruleId: e.ruleId, text: e.text, delta: Number.isFinite(e.delta) ? e.delta : null, status: e.status };
+    if (e.prevAdjustedAt) entry.prevAdjustedAt = e.prevAdjustedAt;
+    if (e.since) entry.since = e.since;
+    if (e.undoes) entry.undoes = e.undoes;
+    const list = [entry, ...(Array.isArray(nutrition.decisions) ? nutrition.decisions : [])].slice(0, MAX_DECISIONS);
+    return { ...nutrition, decisions: list };
+  }
+
+  function undoableDecision(nutrition, dateIso) {
+    const list = nutrition && Array.isArray(nutrition.decisions) ? nutrition.decisions : [];
+    const e = list.find((x) => x && x.status === 'accepted');
+    if (!e || !Number.isFinite(e.delta) || e.delta === 0) return null;
+    if (list.some((x) => x && x.status === 'undone' && x.undoes === e.id)) return null;
+    const age = dayNumber(dateIso) - dayNumber(e.date);
+    if (!(age >= 0 && age <= UNDO_DAYS)) return null;
+    const obj = nutrition[targetKey(e.ruleId)];
+    // Nur das Objekt, das diese Übernahme geändert hat (nicht ein später neu angelegtes).
+    if (!obj || typeof obj !== 'object' || obj.adjustedAt !== e.date) return null;
+    if (e.since && obj.since !== e.since) return null;
+    return e;
+  }
+
+  function undoDecision(nutrition, dateIso) {
+    const e = undoableDecision(nutrition, dateIso);
+    if (!e) return null;
+    const key = targetKey(e.ruleId);
+    const obj = { ...nutrition[key], adjustKcal: (Number.isFinite(nutrition[key].adjustKcal) ? nutrition[key].adjustKcal : 0) - e.delta };
+    if (e.prevAdjustedAt) obj.adjustedAt = e.prevAdjustedAt; else delete obj.adjustedAt;
+    // Derselbe Vorschlag soll nicht sofort wieder auf der Karte stehen.
+    const dismissed = { ...(nutrition.dismissed || {}), [e.ruleId]: dateIso };
+    return recordDecision({ ...nutrition, [key]: obj, dismissed }, { date: dateIso, ruleId: e.ruleId, text: e.text, delta: e.delta, status: 'undone', undoes: e.id });
+  }
+
+  const STATUS_DE = { accepted: 'übernommen', dismissed: 'ausgeblendet', undone: 'rückgängig gemacht' };
+  function decisionLine(e) {
+    const what = Number.isFinite(e.delta) && e.delta !== 0 ? `${num(Math.abs(e.delta))} kcal ${e.delta < 0 ? 'weniger' : 'mehr'} pro Tag` : 'Vorschlag';
+    return `${dateDe(e.date)} · ${what} · ${STATUS_DE[e.status] || ''}`;
+  }
+
+  function decisionsHTML(nutrition, dateIso) {
+    const list = nutrition && Array.isArray(nutrition.decisions) ? nutrition.decisions.filter((e) => e && STATUS_DE[e.status]) : [];
+    if (!list.length) return '';
+    const u = undoableDecision(nutrition, dateIso);
+    const rows = list.map((e) => `<li>${esc(decisionLine(e))}${u && u.id === e.id ? ' <button type="button" onclick="nutritionUndo()">Rückgängig</button>' : ''}</li>`).join('');
+    return `<details class="nutri-why nutri-log"><summary>Bisherige Anpassungen</summary><ul class="nutri-src">${rows}</ul></details>`;
+  }
+
+  function gainTxt(nutrition) {
+    const adj = nutrition && nutrition.gain && Number(nutrition.gain.adjustKcal);
+    if (!Number.isFinite(adj) || adj === 0) return 'Muskelaufbau: 10 % über dem Bedarf (Bereich 10–20 %).';
+    return `Muskelaufbau: 10 % über dem Bedarf ${adj > 0 ? 'plus' : 'minus'} ${num(Math.abs(adj))} kcal angepasst.`;
+  }
+
+  // Lebenszyklus von gain: folgt dem Energiemodus. Gibt das neue Objekt zurück oder null, wenn sich nichts ändert.
+  // Schutzgruppe (S1, S1b, S2, S4): kein gain, damit die Wartezeit erst nach dem Schutzzeitraum beginnt.
+  function syncGain(nutrition, mode, todayIso, protectedGroup) {
+    if (!nutrition || typeof nutrition !== 'object' || !mode) return null;
+    if (mode === 'surplus' && !protectedGroup) {
+      if (nutrition.gain) return null;
+      return { ...nutrition, gain: { since: todayIso, adjustKcal: 0 } };
+    }
+    if (!nutrition.gain) return null;
+    const next = { ...nutrition };
+    delete next.gain;
+    return next;
+  }
+
+  function cardHTML(ctx, nutrition, dateIso, extra) {
+    const head = '<h2>Ernährung</h2>';
+    const foot = `<p class="hint nutri-foot">${esc(FOOT)}</p>`;
+    if (!ctx || !nutrition || !nutrition.body || (ctx.missing || []).includes('body')) {
+      return `<details class="card"><summary>Ernährung · optional</summary>${head}<p class="hint">Trage Größe, Geburtsjahr, Geschlecht und deinen Alltag ein. Dann zeigt die App einen Startwert für Energie und Eiweiß.</p><button type="button" class="primary" onclick="nutritionOpen()">Körperdaten eintragen</button>${foot}</details>`;
+    }
+    const edit = '<button type="button" onclick="nutritionOpen()">Angaben ändern</button>';
+    const sf = ctx.safety || { reasons: [], notes: [] };
+    const hints = [];
+    for (const r of sf.reasons || []) if (r.id === 'S1' || r.id === 'S2' || r.id === 'S4' || nutrition.weightLoss) hints.push(r);
+    for (const n of sf.notes || []) hints.push(n);
+    const dis = (nutrition.dismissed) || {};
+    const limit = dayNumber(dateIso) - 7;
+    const recs = (ctx.recommendations || []).filter((r) => {
+      const d = dis[r.id];
+      return !(d && dayNumber(d) > limit);
+    });
+    const bc = ctx.energy && ctx.energy.bonusChange;
+    const bonusLine = bc && bc.deltaTargetKcal ? `<p class="hint nutri-hint">${esc('Dein Energieziel ist seit gestern um ' + Math.abs(bc.deltaTargetKcal) + ' kcal ' + (bc.deltaTargetKcal > 0 ? 'gestiegen, weil du in den letzten 28 Tagen mehr trainiert hast.' : 'gesunken, weil du in den letzten 28 Tagen weniger trainiert hast.'))}</p>` : '';
+    const hintHTML = bonusLine + hints.map((h) => `<p class="hint nutri-hint">${esc(h.text)}</p>` + (h.id === 'S4' ? '<button type="button" onclick="nutritionOpen()">Gesundheitsfragen</button>' : '')).join('');
+    if (!ctx.energy) {
+      return `${head}<p class="hint">Für die Berechnung fehlt ein aktuelles Körpergewicht. Trage es unter Analyse › Körpergewicht ein.</p>${hintHTML}${edit}${foot}`;
+    }
+    const e = ctx.energy, m = ctx.macros;
+    const target = Math.round(e.target / 10) * 10;
+    const c = m.carbs;
+    const cMin = Math.round(c.min), cMax = Math.round(c.max);
+    const carbLine = cMin === cMax ? `ca. ${num(cMax)} g pro Tag` : `${num(cMin)}–${num(cMax)} g pro Tag`;
+    const carbCap = c.capped ? '<p class="hint nutri-hint">Dein Energieziel lässt gerade weniger Kohlenhydrate zu als empfohlen. Iss zuerst genug Eiweiß und Fett.</p>' : '';
+    const lines = [
+      `<p class="nutri-line"><b>Energie:</b> ca. ${num(target)} kcal pro Tag · ${esc(e.kind)}</p>`,
+      `<p class="nutri-line"><b>Eiweiß:</b> ${num(Math.round(m.protein.min))}–${num(Math.round(m.protein.max))} g pro Tag</p>`,
+      `<p class="nutri-line"><b>Fett:</b> mindestens ${num(Math.round(m.fatMinG))} g pro Tag</p>`,
+      `<p class="nutri-line"><b>Kohlenhydrate:</b> ${carbLine}</p>`,
+    ].join('') + carbCap;
+    const cunn = e.method === 'cunningham';
+    const formulaLi = cunn
+      ? `Formel: Cunningham-Formel mit deinem Körperfett (${num1(e.bodyFatPct)} %), fettfreie Masse ca. ${num1(e.ffmKg)} kg, Grundumsatz ca. ${num(Math.round(e.bmr))} kcal`
+      : `Formel: ${e.method === 'tenHaaf' ? 'Ten-Haaf-Formel (Alter 18–35)' : 'Harris-Benedict-Formel'}, Grundumsatz ca. ${num(Math.round(e.bmr))} kcal`;
+    const carbLi = `Kohlenhydrate: ${num((c.perKg || [3, 5])[0])} bis ${num((c.perKg || [3, 5])[1])} g pro kg Körpergewicht`;
+    const bfLi = (cunn || sf.pregnant || (ctx.person && ctx.person.age < 18)) ? '' : '<li>Trägst du unter Analyse deinen Körperfettanteil ein, rechnet die App genauer.</li>';
+    const modeTxt = e.mode === 'deficit' ? `Abnehmen: ${num(Math.round(e.deficit))} kcal unter dem Bedarf.` : e.mode === 'surplus' ? gainTxt(nutrition) : 'Gewicht halten.';
+    const palLegacyLi = (Number(e.palBonusLegacyKcal) > Number(e.palBonusKcal || 0)) ? `<li>${esc('Der Bewegungszuschlag zählt jetzt nur Einheiten mit abgehaktem Satz und Dauer ab 30 Minuten, deshalb ist dein Energieziel niedriger.')}</li>` : '';
+    const ev = ctx.ev;
+    let evLi = '', evOpen = '';
+    if (ev) {
+      if (ev.missingReason || !Number.isFinite(ev.value)) evLi = `<li>${esc('Für die Energieverfügbarkeit fehlen Körperfett oder Kalorienangaben der Uhr.')}</li>`;
+      else {
+        evLi = `<li>${esc(`Energieverfügbarkeit (geplant, Mittel 7 Tage): ${ev.value < 0 ? 'minus ' + num(Math.abs(ev.value)) : num(ev.value)} kcal pro kg fettfreie Masse. Berechnet aus deinem Energieziel minus Trainingsverbrauch (Schätzung der Uhr).`)}</li>`;
+        if (ev.sex === 'm') evLi += `<li>${esc('Für Männer gibt es keinen gesicherten Grenzwert. Studien zeigen, dass Männer erst bei stärkerem Defizit reagieren. Es gibt aber deutlich weniger Daten als zu Frauen, und auch Männer können betroffen sein.')}</li>`;
+        else if (ev.lowHint) evOpen = `<div class="nutri-ev-open"><p class="hint nutri-hint">${esc('Deine geplante Energieverfügbarkeit lag an mehreren Tagen unter 30. Das kann das Risiko für Zyklusstörungen erhöhen. Prüf die Gesundheitsfragen zu Warnzeichen. Das ist keine Diagnose.')}</p><button type="button" onclick="nutritionOpen()">Gesundheitsfragen</button></div>`;
+        else if (ev.band === 'reduced' || ev.band === 'low') evLi += `<li>${esc('Unter dem Bereich von etwa 45.' + (e.mode === 'deficit' ? ' Beim geplanten Abnehmen für kurze Zeit üblich.' : ''))}</li>`;
+      }
+    }
+    const r3HTML = (extra && extra.r3 === true && ctx.r3Allowed !== false && Number(e.deficit) > 150)
+      ? `<div class="nutri-r3"><p class="hint nutri-hint">${esc(R3_TEXT)}</p><button type="button" onclick="nutritionOpen()">Defizit anpassen</button></div>` : '';
+    const why = `<details class="nutri-why"><summary>Warum?</summary><ul class="nutri-src"><li>${esc(formulaLi)}</li><li>Alltag: Faktor ${esc(num(e.pal))}${e.palBonusKcal ? `, dazu ${esc(num(e.palBonusKcal))} kcal Zuschlag für regelmäßiges Training` : ''}</li><li>Bedarf: ca. ${num(Math.round(e.tdee))} kcal. ${esc(modeTxt)}${e.extraKcal ? ` Zuschlag: ${num(e.extraKcal)} kcal.` : ''}</li><li>${esc(carbLi)}</li>${palLegacyLi}${evLi}${dayWhy(ctx)}${bfLi}</ul></details>${evOpen}`;
+    return `${head}${lines}${goalHTML(ctx, nutrition, dateIso)}${why}${r3HTML}${hintHTML}${ctx.day ? `<p class="nutri-line">${esc(todayLine(ctx.day))}</p>` : ''}${tipsHTML(ctx)}${recs.map((r) => recHTML(r, hints.map((h) => h.text))).join('')}${decisionsHTML(nutrition, dateIso)}${edit}${foot}`;
+  }
+
+  function formHTML(nutrition, opts) {
+    const n = nutrition || {};
+    const b = n.body || {};
+    const wl = n.weightLoss;
+    const life = n.lifeStage || {};
+    const rf = n.redsFlags || {};
+    const chk = (v) => (v ? ' checked' : '');
+    const val = (v) => (v == null ? '' : esc(v));
+    const f = b.sex === 'f';
+    const pal = PAL.map(([v, t]) => `<label class="nutri-opt"><input type="radio" name="pal" value="${v}"${chk(b.pal === v)}> <span>${esc(t)}</span></label>`).join('');
+    const tri = [1, 2, 3].map((t) => `<option value="${t}"${life.trimester === t ? ' selected' : ''}>${t}. Trimester</option>`).join('');
+    const gainGoal = !!(opts && opts.goal === 'hypertrophy');
+    const LY = [['lt1', 'Unter 1 Jahr'], ['1to3', '1 bis 3 Jahre'], ['gt3', 'Mehr als 3 Jahre']];
+    const ly = LY.map(([v, t]) => `<label class="nutri-opt"><input type="radio" name="liftingYears" value="${v}"${chk(n.liftingYears === v)}> <span>${esc(t)}</span></label>`).join('');
+    return `<h2>Körperdaten für Ernährung</h2><form id="nutritionForm" onsubmit="return false" onchange="nutritionFormToggle()">
+<label>Größe (cm)<input type="number" name="height" inputmode="numeric" value="${val(b.heightCm)}"></label>
+<label>Geburtsjahr<input type="number" name="birthYear" inputmode="numeric" value="${val(b.birthYear)}"></label>
+<fieldset class="nutri-fs"><legend>Geschlecht</legend><label class="nutri-opt"><input type="radio" name="sex" value="f"${chk(b.sex === 'f')}> <span>Frau</span></label><label class="nutri-opt"><input type="radio" name="sex" value="m"${chk(b.sex === 'm')}> <span>Mann</span></label><p class="hint">Die Formeln unterscheiden nur diese zwei Angaben.</p></fieldset>
+<fieldset class="nutri-fs"><legend>Alltag</legend>${pal}</fieldset>
+<label class="nutri-opt"><input type="checkbox" name="loss"${chk(!!wl)}> <span>Ich möchte abnehmen</span></label>
+<fieldset id="nutriGain" class="nutri-fs" data-goal="${gainGoal ? '1' : ''}"${gainGoal && !wl ? '' : ' hidden'}><legend>Wie lange trainierst du schon regelmäßig mit Gewichten?</legend>${ly}<p class="hint">Die App prüft damit, ob deine Zunahme zum Muskelaufbau passt.</p></fieldset>
+<div id="nutriFemale" class="nutri-fs"${f ? '' : ' hidden'}>
+<label class="nutri-opt"><input type="checkbox" name="pregnant"${chk(life.pregnant)}> <span>Ich bin schwanger</span></label>
+<label>Trimester<select name="trimester"><option value="">–</option>${tri}</select></label>
+<label class="nutri-opt"><input type="checkbox" name="lactating"${chk(life.lactating)}> <span>Ich stille</span></label>
+<label>Entbunden am<input type="date" name="birthDate" value="${val(life.birthDate)}"></label>
+<label class="nutri-opt"><input type="checkbox" name="cesarean"${chk(life.cesarean)}> <span>Kaiserschnitt</span></label></div>
+<div id="nutriLoss" class="nutri-fs"${wl ? '' : ' hidden'}>
+<label>Zielgewicht (kg)<input type="text" name="targetKg" inputmode="decimal" value="${wl && wl.targetKg != null ? esc(String(wl.targetKg).replace('.', ',')) : ''}"></label>
+<label>Bis wann?<input type="date" name="targetDate" value="${val(wl && wl.targetDate)}"></label>
+<p class="hint">Beides ist freiwillig. Die App zeigt dir, welches Tempo dafür nötig wäre.</p>
+</div>
+<fieldset id="nutriReds" class="nutri-fs"><legend>Warnzeichen für zu wenig Energie</legend><p class="hint">Kreuze an, was auf dich zutrifft. Das ist keine Diagnose.</p>
+<label class="nutri-opt" id="nutriPeriod"${f ? '' : ' hidden'}><input type="checkbox" name="periodMissing"${chk(rf.periodMissing)}> <span>Meine Periode bleibt aus oder ist unregelmäßig geworden</span></label>
+<label class="nutri-opt"><input type="checkbox" name="oftenInjuredOrIll"${chk(rf.oftenInjuredOrIll)}> <span>Ich bin auffällig oft verletzt oder krank</span></label>
+<label class="nutri-opt"><input type="checkbox" name="alwaysExhausted"${chk(rf.alwaysExhausted)}> <span>Ich fühle mich dauerhaft erschöpft</span></label></fieldset>
+<p class="nutri-err" id="nutriErr" role="alert"></p>
+<div class="main-two"><button type="button" onclick="nutritionClose()">Abbrechen</button><button type="button" class="primary" onclick="nutritionSave()">Speichern</button></div></form>`;
+  }
+
+  function readForm(formEl, prev, dateIso, opts) {
+    const q = (n) => formEl.querySelector(`[name="${n}"]`);
+    const checked = (n) => { const e = q(n); return !!(e && e.checked); };
+    const radio = (n) => { const e = formEl.querySelector(`[name="${n}"]:checked`); return e ? e.value : null; };
+    const height = Number(q('height').value);
+    if (!q('height').value.trim() || !Number.isFinite(height) || height < 120 || height > 230) return { ok: false, error: 'Bitte Größe zwischen 120 und 230 cm eintragen.' };
+    const by = Number(q('birthYear').value);
+    const year = Number(String(dateIso).slice(0, 4));
+    const age = year - by;
+    if (!q('birthYear').value.trim() || !Number.isInteger(by) || age < 14 || age > 100) return { ok: false, error: 'Bitte ein Geburtsjahr für ein Alter zwischen 14 und 100 eintragen.' };
+    const sex = radio('sex');
+    if (sex !== 'f' && sex !== 'm') return { ok: false, error: 'Bitte Frau oder Mann auswählen.' };
+    const pal = Number(radio('pal'));
+    if (![1.4, 1.6, 1.8, 2.1].includes(pal)) return { ok: false, error: 'Bitte deinen Alltag auswählen.' };
+
+    const old = (prev && prev.weightLoss) || null;
+    let weightLoss = null;
+    if (checked('loss')) weightLoss = { since: (old && old.since) || dateIso, adjustKcal: old && Number.isFinite(old.adjustKcal) ? old.adjustKcal : 0 };
+    if (weightLoss && old && old.adjustedAt) weightLoss.adjustedAt = old.adjustedAt;
+    if (weightLoss) {
+      const tk = q('targetKg') ? q('targetKg').value.trim() : '';
+      const td = q('targetDate') ? q('targetDate').value.trim() : '';
+      if (tk || td) {
+        if (!tk || !td) return { ok: false, error: 'Bitte Zielgewicht und Datum beide ausfüllen oder beide leer lassen.' };
+        const kg = Number(tk.replace(',', '.'));
+        if (!/^\d+([.,]\d+)?$/.test(tk) || !Number.isFinite(kg) || kg < 30 || kg > 300) return { ok: false, error: 'Bitte ein Zielgewicht zwischen 30 und 300 kg eintragen.' };
+        if (!goal.validDate(td)) return { ok: false, error: 'Bitte ein gültiges Datum eintragen.' };
+        if (dayNumber(td) <= dayNumber(dateIso)) return { ok: false, error: 'Bitte ein Zieldatum nach heute eintragen.' };
+        weightLoss.targetKg = kg;
+        weightLoss.targetDate = td;
+      }
+    }
+
+    let lifeStage = null;
+    if (sex === 'f') {
+      const pregnant = checked('pregnant'), lactating = checked('lactating');
+      const birthDate = q('birthDate').value || '';
+      if (pregnant || lactating || birthDate) {
+        lifeStage = { pregnant, lactating };
+        if (pregnant && q('trimester').value) lifeStage.trimester = Number(q('trimester').value);
+        if (birthDate) { lifeStage.birthDate = birthDate; lifeStage.cesarean = checked('cesarean'); }
+      }
+    }
+    let redsFlags = null;
+    {
+      const rf2 = { periodMissing: sex === 'f' && checked('periodMissing'), oftenInjuredOrIll: checked('oftenInjuredOrIll'), alwaysExhausted: checked('alwaysExhausted') };
+      // Warnzeichen gelten unabhängig vom Abnehmen (Stufe 1). Ohne Haken und ohne Abnehmen bleibt das Feld wie bisher leer.
+      if (weightLoss || rf2.periodMissing || rf2.oftenInjuredOrIll || rf2.alwaysExhausted) redsFlags = rf2;
+    }
+    const value = {
+      body: { heightCm: height, birthYear: by, sex, pal },
+      weightLoss, lifeStage, redsFlags,
+      dismissed: (prev && prev.dismissed) || {},
+    };
+    if (prev && Array.isArray(prev.decisions)) value.decisions = prev.decisions;
+    // Muskelaufbau ohne Abnehmwunsch: gain anlegen oder behalten, Erfahrung aus dem Formular.
+    const oldGain = (prev && prev.gain) || null;
+    if (opts && opts.goal === 'hypertrophy' && !weightLoss) {
+      value.gain = oldGain ? { ...oldGain } : { since: dateIso, adjustKcal: 0 };
+      const ly = radio('liftingYears');
+      if (ly === 'lt1' || ly === '1to3' || ly === 'gt3') value.liftingYears = ly;
+      else if (prev && prev.liftingYears) value.liftingYears = prev.liftingYears;
+    } else if (prev && prev.liftingYears) value.liftingYears = prev.liftingYears;
+    return { ok: true, value };
+  }
+
+  return { cardHTML, formHTML, readForm, syncGain, recordDecision, undoableDecision, undoDecision, decisionLine, decisionsHTML };
+});
