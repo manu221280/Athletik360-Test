@@ -112,8 +112,10 @@
     if (!proteinHidden) tips.push(`Verteile dein Eiweiß auf mindestens 4 Mahlzeiten, etwa alle 3 bis 4 Stunden,${gram || ' je etwa 0,25 bis 0,4 g pro kg Körpergewicht'}.`);
     const list = Array.isArray(day.sessions) ? day.sessions : [];
     // N2: ab lang, bei geplantem Plan mit bekannter Dauer und bei geplantem Plan ohne bekannte Dauer (Karte zeigt „Heute geplant: Plan“).
-    if (day.type === 'long' || day.type === 'veryLong' || day.planned === true || (!list.length && day.planName)) tips.push(N2_TXT);
-    const endu = list.filter((x) => x.type === 'cardio' && hard(x));
+    // R12: Ein Sportblock allein löst N2 nicht aus (typeNoBlock).
+    const longDay = (t) => t === 'long' || t === 'veryLong';
+    if ((longDay(day.type) && (day.typeNoBlock === undefined || longDay(day.typeNoBlock))) || day.planned === true || (!list.length && day.planName)) tips.push(N2_TXT);
+    const endu = list.filter((x) => x.type === 'cardio' && x.block !== 'sport' && hard(x));
     if (endu.some((x) => x.minutes >= 90)) tips.push(N3_TXT);
     if (endu.some((x) => x.minutes >= 150)) tips.push(N3B_TXT);
     // F2b: in Schutzgruppen und bei unbekanntem Alter kein Wiegen und keine Gewichtsgrenze (dieselbe Funktion wie Verlauf, Regel 8).
@@ -130,7 +132,10 @@
     const eff = day.planned === true ? day.minutes : list.filter(hard).reduce((a, x) => a + x.minutes, 0);
     if (day.strengthOnly && day.type === 'normal' && eff >= 120) t += '<li>Bei reinem Krafttraining höchstens normal.</li>';
     const em = day.effectiveMinutes;
-    if (day.planned !== true && Number.isFinite(em) && ((day.minutes >= 120 && em < 120) || (day.minutes >= 180 && em < 180))) t += '<li>Einheiten mit Anstrengung 4 oder weniger zählen für lange Tage nicht mit.</li>';
+    const lowered = day.planned !== true && Number.isFinite(em) && ((day.minutes >= 120 && em < 120) || (day.minutes >= 180 && em < 180));
+    // R11: Die Karte nennt nur Gründe, die heute wirklich vorkommen.
+    if (lowered && !(day.lowMinutes === 0 && day.sportNoEffortMinutes > 0)) t += '<li>Einheiten mit Anstrengung 4 oder weniger zählen für lange Tage nicht mit.</li>';
+    if (lowered && day.sportNoEffortMinutes > 0) t += '<li>Ein Sportblock ohne Anstrengung zählt für lange Tage nicht mit.</li>';
     if (Number.isFinite(c.target)) t += `<li>Ziel heute: etwa ${num(c.target)} g</li>`;
     return t;
   }

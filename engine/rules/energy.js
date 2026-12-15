@@ -95,7 +95,7 @@
     if (ctx.energy.mode === 'surplus') {
       recs.push(rec('E5', 'body', 10, {
         text: 'Startwert für Muskelaufbau: 10 % über Bedarf (Bereich 10 bis 20 %).',
-        reason: 'Ein kleiner Überschuss kann für den Muskelaufbau reichen, ein größerer setzt eher Fett an.',
+        reason: 'Ein kleiner Überschuss kann für den Muskelaufbau reichen, ein größerer kann eher zu mehr Fett führen.',
         sources: ['iraki2019'], evidence: 'B', kind: 'Startwert (Schätzung)', needsDeficit: false,
       }));
     }
@@ -140,7 +140,7 @@
           if (adj - STEP >= 0) {
             recs.push(rec('E6g', 'body', 50, {
               text: 'Du nimmst schneller zu als 0,5 % pro Woche. Vorschlag: 150 kcal weniger pro Tag.',
-              reason: 'Im Gewichtstrend der letzten 28 Tage liegt die Zunahme über dem Zielbereich von 0,25 bis 0,5 % pro Woche. Ein kleinerer Überschuss setzt weniger Fett an.',
+              reason: 'Im Gewichtstrend der letzten 28 Tage liegt die Zunahme über dem Zielbereich von 0,25 bis 0,5 % pro Woche. Ein kleinerer Überschuss kann weniger Fett bringen.',
               sources: ['iraki2019', 'hall2011'], evidence: 'C', kind: 'Erfahrungswert', needsDeficit: false,
               action: { type: 'adjustKcal', delta: -STEP },
             }));
@@ -163,8 +163,8 @@
             }));
           } else {
             recs.push(rec('E6g', 'body', 50, {
-              text: 'Der Überschuss ist schon bei 20 %. Mehr bringt eher Fett.',
-              reason: 'Über 20 % Überschuss setzt der Körper eher Fett an, deshalb gibt es hier keinen weiteren Vorschlag.',
+              text: 'Der Überschuss ist schon bei 20 %. Mehr kann eher zu mehr Fett führen.',
+              reason: 'Über 20 % Überschuss kann eher zu mehr Fett führen, deshalb gibt es hier keinen weiteren Vorschlag.',
               sources: ['iraki2019'], evidence: 'C', kind: 'Erfahrungswert', needsDeficit: false, action: null,
             }));
           }
@@ -183,7 +183,10 @@
         }));
       } else if (ctx.energy.mode !== 'deficit') {
         recs.push(rec('S5', 'health', 80, {
-          text: 'Du nimmst schnell ab, obwohl kein Defizit geplant ist. Iss mehr als den Startwert und lass es ärztlich abklären.',
+          // P6b: kein Befehl zum Essen. Das Energieziel bleibt; ein Vorschlag käme nur über Übernehmen (Regel 3).
+          text: ((ctx.safety && ctx.safety.reasons) || []).some((x) => x && x.id === 'S7' && /^In der Saison/.test(x.text))
+            ? 'Du nimmst schnell ab, obwohl in der Saison kein Defizit geplant ist. Das kann auf zu wenig Energie hindeuten. Lass das ärztlich abklären.'
+            : 'Du nimmst schnell ab, obwohl kein Defizit geplant ist. Das kann auf zu wenig Energie hindeuten. Lass das ärztlich abklären.',
           reason: 'Mehr als 1 % pro Woche im Gewichtstrend der letzten 2 Wochen liegt über dem üblichen Bereich. Ohne eingeplantes Defizit kann eine ärztliche Abklärung sinnvoll sein.',
           sources: ['helms2014'], evidence: 'A', kind: 'Erfahrungswert', needsDeficit: false,
         }));

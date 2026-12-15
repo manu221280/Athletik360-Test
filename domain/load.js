@@ -41,6 +41,10 @@
     return !!s && srpeOf(s) === null && isGarminWalk(s);
   }
 
+  // P6: Sportblock (block 'sport', Karte 3). Ohne Anstrengung keine Belastung und nie lang oder sehr lang (R11).
+  const isSportBlock = (s) => !!s && s.block === 'sport';
+  function isSportWithoutEffort(s) { return isSportBlock(s) && srpeOf(s) === null; }
+
   // T1: Session-Last = sRPE × Minuten.
   function sessionLoad(s) {
     if (!countsAsSession(s)) return null;
@@ -83,19 +87,24 @@
       }
       return { type: 'rest', minutes: 0, strengthOnly: false, planned: false, load: null };
     }
-    let total = 0, effective = 0, load = 0, hasLoad = false;
+    let total = 0, effective = 0, load = 0, hasLoad = false, lowMinutes = 0, sportNoEffortMinutes = 0, noBlock = 0;
     for (const s of today) {
       const m = minutes(s);
       total += m;
-      // Z5: Einheiten mit geringer Anstrengung zählen nicht für lang und sehr lang.
-      if (!isLowEffort(s)) effective += m;
+      // Z5: Einheiten mit geringer Anstrengung zählen nicht für lang und sehr lang. R11: Sportblock ohne Anstrengung auch nicht.
+      if (isSportWithoutEffort(s)) sportNoEffortMinutes += m;
+      else if (isLowEffort(s)) lowMinutes += m;
+      else { effective += m; if (!isSportBlock(s)) noBlock += m; }
       const l = sessionLoad(s);
       if (l !== null) { load += l; hasLoad = true; }
     }
     const strengthOnly = today.every((s) => s.type === 'kraft');
     let type = effective >= 180 ? 'veryLong' : effective >= 120 ? 'long' : 'normal';
     if (strengthOnly && (type === 'long' || type === 'veryLong')) type = 'normal';
-    return { type, minutes: total, effectiveMinutes: effective, strengthOnly, planned: false, load: hasLoad ? load : null };
+    // R12: Tagestyp ohne Sportblöcke, damit ein Sportblock keine Kohlenhydrat- und Trinktipps auslöst.
+    let typeNoBlock = noBlock >= 180 ? 'veryLong' : noBlock >= 120 ? 'long' : 'normal';
+    if (strengthOnly && (typeNoBlock === 'long' || typeNoBlock === 'veryLong')) typeNoBlock = 'normal';
+    return { type, typeNoBlock, minutes: total, effectiveMinutes: effective, lowMinutes, sportNoEffortMinutes, strengthOnly, planned: false, load: hasLoad ? load : null };
   }
 
   // M5b: Median der Dauer der letzten bis zu 5 zählenden Einheiten des Plans (gerade Anzahl: Mittel der beiden mittleren Werte).
@@ -112,8 +121,8 @@
   // Heutige zählende Einheiten als { type, minutes, srpe } (srpe ungültig = null), für die Ernährungskarte.
   function todaySessions(sessions, todayIso) {
     return (sessions || []).filter((s) => s && s.date === todayIso && countsAsSession(s))
-      .map((s) => ({ type: s.type, minutes: minutes(s), srpe: srpeOf(s), low: isLowEffort(s) }));
+      .map((s) => ({ type: s.type, minutes: minutes(s), srpe: srpeOf(s), low: isLowEffort(s), ...(isSportBlock(s) ? { block: 'sport' } : {}) }));
   }
 
-  return { isLowEffort, isWalkWithoutEffort, sessionLoad, weekLoad, dayType, usualMinutes, todaySessions };
+  return { isLowEffort, isWalkWithoutEffort, isSportBlock, isSportWithoutEffort, sessionLoad, weekLoad, dayType, usualMinutes, todaySessions };
 });

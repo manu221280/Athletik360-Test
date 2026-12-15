@@ -13,7 +13,7 @@
     strongDown: 'Deine Kraft ist möglicherweise gesunken. Prüfe Schlaf, Stress und Erholung.',
     weightDownStrengthKept: 'Gewicht sinkt, Kraft bleibt. Ob du Fett oder Muskeln verlierst, kann die App nicht messen.',
     recomp: 'Gewicht gleich, Taille kleiner, Kraft steigt: Möglicherweise weniger Fett und mehr Muskeln. Messen kann die App das nicht.',
-    waistGrows: 'Die Taille wächst deutlich mit. Ein etwas kleinerer Überschuss reicht meist.'
+    waistGrows: 'Die Taille wächst deutlich mit. Ein etwas kleinerer Überschuss kann reichen.'
   };
 
   function dayNumber(iso) {
@@ -133,7 +133,8 @@
 
   // V3: gültige Arbeitssätze einer Übung mit e1RM; Test-, Re-Test-, Reha-Übungen und Aufwärmsätze zählen nicht.
   function validE1rms(ex) {
-    if (!ex || ex.intro || ex.retest || ex.rehab) return [];
+    // P6 R6: getauschte Übungen zählen nicht im Kraftvergleich.
+    if (!ex || ex.intro || ex.retest || ex.rehab || ex.swappedFrom) return [];
     const out = [];
     for (const st of ex.sets || []) {
       if (!st || st.done !== true || st.warmup || st.testSet) continue;
@@ -279,5 +280,5 @@
     return null;
   }
 
-  return { weeklyMeans, weightTrend, waistTrend28, strengthTrend, strengthSuppression, retestCompare, reading, TEXTS };
+  return { validE1rms, weeklyMeans, weightTrend, waistTrend28, strengthTrend, strengthSuppression, retestCompare, reading, TEXTS };
 });

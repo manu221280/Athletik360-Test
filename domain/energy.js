@@ -59,7 +59,8 @@
     try { c = counts || defaultCounts(); } catch (e) { return 0; }
     if (!c || typeof c.countsAsSession !== 'function' || typeof c.minutes !== 'function') return 0;
     const walk = c.isWalkWithoutEffort || (() => false);
-    return windowCount(sessions, dateIso, (s) => c.countsAsSession(s) && c.minutes(s) >= 30 && !walk(s));
+    // P6 Karte 3: Der Sportblock zählt nicht für den Bewegungszuschlag.
+    return windowCount(sessions, dateIso, (s) => c.countsAsSession(s) && c.minutes(s) >= 30 && !walk(s) && !(s && s.block === 'sport'));
   }
 
   // legacyBonus: alte Regel (jede Einheit mit numerischer Dauer ab 30 Minuten).

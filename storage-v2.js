@@ -75,6 +75,13 @@ const StorageV2 = (() => {
     const drop=daily.slice(Math.max(0,keep));if(!drop.length)return 0;
     await transaction('snapshots','readwrite',st=>{for(const x of drop)st.delete(x.id)});return drop.length;
   }
+  // P6b: Eine gelöschte Einheit verschwindet auch aus den Browser-Sicherungen (Gesundheitsangaben wie der Grund Schmerz).
+  async function forgetSession(id){
+    const all=await listSnapshots(),hit=all.filter(x=>x&&x.payload&&Array.isArray(x.payload.sessions)&&x.payload.sessions.some(s=>s&&s.id===id));
+    if(!hit.length)return 0;
+    await transaction('snapshots','readwrite',st=>{for(const x of hit)st.put({...x,payload:{...x.payload,sessions:x.payload.sessions.filter(s=>!(s&&s.id===id))}})});
+    return hit.length;
+  }
   async function listSnapshots(){await open();return request(connection.transaction('snapshots','readonly').objectStore('snapshots').getAll());}
-  return {DB_NAME,TEST,open,get,put,remove,clearAll,putMany,snapshot,migrateLegacy,dailySnapshot,listSnapshots,pruneDaily};
+  return {DB_NAME,TEST,open,get,put,remove,clearAll,putMany,snapshot,migrateLegacy,dailySnapshot,listSnapshots,pruneDaily,forgetSession};
 })();

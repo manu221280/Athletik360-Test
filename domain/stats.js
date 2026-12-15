@@ -27,8 +27,10 @@
       const ago = daysBetween(s.date, todayIso);
       if (!Number.isFinite(ago) || ago < 0 || ago >= days) continue;
       if (!countsAsSession(s)) continue;
-      r.trainings++;
       const ld = load.sessionLoad(s);
+      // P6 Karte 3: Der Sportblock zählt nur für die Belastung, nicht als Training und nicht für die Zeit.
+      if (s.block === 'sport') { if (ld !== null) r.load += ld; continue; }
+      r.trainings++;
       if (ld === null) r.loadMissing++; else r.load += ld;
       const m = num(s.duration);
       if (m !== null && m > 0) r.minutes += m;
