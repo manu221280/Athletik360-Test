@@ -97,7 +97,7 @@
         ? { value: wk.value, sex: b.sex, lowHint: regeneration.evLowHint(evIn), band: regeneration.evBand(wk.value, b.sex), missingReason: false }
         : { value: null, sex: b.sex, lowHint: false, band: null, missingReason: true };
     }
-    const protein = macros.protein(kg, { pregnant: safe.pregnant === true });
+    const protein = macros.protein(kg, { pregnant: safe.pregnant === true, lactating: safe.lactating === true, checkupLife: safe.checkupLife === true });
     const fatMinG = macros.fatMin(target);
     const pl = planned && typeof planned === 'object' ? planned : null;
     const dt = load.dayType(sessions, dateIso, pl ? { minutes: pl.minutes, strengthOnly: pl.strengthOnly === true } : null);

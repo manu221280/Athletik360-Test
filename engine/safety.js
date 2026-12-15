@@ -13,8 +13,8 @@
   const LACTATION_KCAL = 500;
 
   const TEXT = {
-    pregnant: 'Schwanger: kein Defizit. Zuschlag im 2. Trimester 250 kcal, im 3. Trimester 500 kcal. Bitte Ernährung und Training ärztlich begleiten lassen.',
-    lactating: 'Stillzeit: kein Defizit. Zuschlag bei ausschließlichem Stillen in den ersten 4 bis 6 Monaten etwa 500 kcal pro Tag zusätzlich, dazu der Bedarf fürs Training.',
+    pregnant: 'Schwanger: kein Defizit. Zuschlag im 2. Trimester 250 kcal, im 3. Trimester 500 kcal pro Tag: Orientierungswert der DGE, gilt bei Normalgewicht vor der Schwangerschaft und normaler Aktivität. Bitte mit Ärztin oder Hebamme abstimmen.',
+    lactating: 'Stillzeit: kein Defizit. Zuschlag etwa 500 kcal pro Tag bei ausschließlichem Stillen in den ersten 4 bis 6 Monaten: Orientierungswert der DGE. Dazu kommt der Bedarf fürs Training. Bitte mit Ärztin oder Hebamme abstimmen.',
     checkup: 'Im Check-up hast du Schwangerschaft oder Geburt angegeben: kein Defizit. Trage die Details unter Körperdaten ein, damit der Zuschlag stimmt.',
     trimester: 'Gib das Trimester an, damit der Zuschlag stimmt.',
     postpartum: 'Nach der Geburt: Wiedereinstieg Schritt für Schritt. Zuerst Beckenboden, dann Rumpf, dann Gewichte. Sprünge und Laufen erst nach Freigabe durch Ärztin oder Physiotherapie, in der Regel nicht vor 12 Wochen.',
@@ -25,6 +25,7 @@
     season: 'In der Saison kein Defizit. Abnehmen besser in der Vorbereitung oder Pause.',
     taper: 'Taper vor deinem Wettkampf: Die App schlägt kein Defizit vor, damit du mit vollen Energiespeichern und erholt startest.',
     injury: 'Verletzung eingetragen: Eiweiß im oberen Bereich halten, kein großes Defizit. Lass die Verletzung abklären.',
+    injuryLife: 'Verletzung eingetragen: kein großes Defizit. Lass die Verletzung abklären.',
   };
 
   function dayNumber(iso) {
@@ -114,9 +115,10 @@
       reasons.push({ id: 'S7', text: TEXT.taper, sources: ['garthe2011'] });
     }
 
-    if (injuryActive) notes.push({ id: 'S8', text: TEXT.injury, sources: [] });
+    const lifeProtein = pregnant || !!(life && life.lactating) || a5;
+    if (injuryActive) notes.push({ id: 'S8', text: lifeProtein ? TEXT.injuryLife : TEXT.injury, sources: [] });
 
-    return { noDeficit, noSurplus, extraKcal, pregnant, reasons, notes, blockMaxEfforts: blocksMaxEfforts(setupProfile) };
+    return { noDeficit, noSurplus, extraKcal, pregnant, lactating: !!(life && life.lactating), checkupLife: !!a5 && !(life && (life.pregnant || life.lactating)), reasons, notes, blockMaxEfforts: blocksMaxEfforts(setupProfile) };
   }
 
   return { evaluate, blocksMaxEfforts, MAX_DEFICIT };

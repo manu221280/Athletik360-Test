@@ -4,16 +4,16 @@
   if (typeof module === 'object' && module.exports) module.exports = mod;
   else { root.A360 = root.A360 || {}; root.A360[name] = mod; }
 })(typeof self !== 'undefined' ? self : this, 'macros', function (need) {
-  // In der Schwangerschaft zeigt die App keinen Bereich in Gramm (hidden); intern rechnet sie mit dem
-  // allgemeinen Bereich weiter, damit die Kohlenhydrat-Grenze bestimmt bleibt. Keine geprüfte Quelle für Schwangere.
+  // In Schwangerschaft und Stillzeit zeigt die App keinen Bereich in Gramm (hidden); intern rechnet sie mit dem
+  // allgemeinen Bereich weiter, damit die Kohlenhydrat-Grenze bestimmt bleibt. Keine geprüfte Quelle für diese Gruppen.
   const PROTEIN_PER_KG = { morton2018: [1.6, 2.2] };
   const FAT_SHARE = 0.2;
   const KCAL_PER_G_FAT = 9;
 
-  function protein(kg, { pregnant } = {}) {
+  function protein(kg, { pregnant, lactating, checkupLife } = {}) {
     const source = 'morton2018';
     const perKg = PROTEIN_PER_KG[source].slice();
-    return { min: kg * perKg[0], max: kg * perKg[1], perKg, source, hidden: pregnant === true };
+    return { min: kg * perKg[0], max: kg * perKg[1], perKg, source, hidden: pregnant === true || lactating === true || checkupLife === true, hiddenFor: pregnant === true ? 'pregnant' : (lactating === true ? 'lactating' : (checkupLife === true ? 'checkup' : null)) };
   }
 
   function fatMin(targetKcal) {

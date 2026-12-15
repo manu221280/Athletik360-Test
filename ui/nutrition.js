@@ -279,7 +279,7 @@
     const lines = [
       `<p class="nutri-line"><b>Energie:</b> ca. ${num(target)} kcal pro Tag · ${esc(e.kind)}</p>`,
       m.protein.hidden
-        ? '<p class="nutri-line"><b>Eiweiß:</b> In der Schwangerschaft bitte ärztlich oder mit Ernährungsberatung abstimmen.</p>'
+        ? `<p class="nutri-line"><b>Eiweiß:</b> In ${m.protein.hiddenFor === 'lactating' ? 'der Stillzeit' : m.protein.hiddenFor === 'checkup' ? 'Schwangerschaft und Stillzeit' : 'der Schwangerschaft'} bitte ärztlich oder mit Ernährungsberatung abstimmen.</p>`
         : `<p class="nutri-line"><b>Eiweiß:</b> ${num(Math.round(m.protein.min))} bis ${num(Math.round(m.protein.max))} g pro Tag</p>`,
       `<p class="nutri-line"><b>Fett:</b> mindestens ${num(Math.round(m.fatMinG))} g pro Tag</p>`,
       `<p class="nutri-line"><b>Kohlenhydrate:</b> ${carbLine}</p>`,
@@ -295,8 +295,7 @@
     // Bedingungen des Zuschlags (Referenzwert, Quelle nur auf der Quellen-Seite).
     const life = nutrition.lifeStage || {};
     let extraLi = '';
-    if (e.extraKcal && sf.pregnant) extraLi += `<li>${esc('Der Zuschlag gilt bei Normalgewicht vor der Schwangerschaft, einer Gewichtszunahme von etwa 12 kg bis zum Ende und gleicher körperlicher Aktivität.')}</li>`;
-    if (life.lactating) extraLi += `<li>${esc('Der Zuschlag in der Stillzeit gilt bei ausschließlichem Stillen in den ersten 4 bis 6 Monaten.')}</li>`;
+    // Die Bedingungen stehen seit Paket H im angezeigten Satz (S1), nicht mehr zusätzlich unter „Warum?“.
     const ev = ctx.ev;
     let evLi = '', evOpen = '';
     if (ev) {

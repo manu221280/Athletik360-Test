@@ -82,12 +82,12 @@
   const KURS = ': Praxisregel nach Kursunterlagen, keine Studie mit PMID oder DOI geprüft.';
   const BRIEF = ': Praxisregel nach Studienbrief, keine Studie mit PMID oder DOI geprüft.';
   const SKRIPT = ': Praxisregel nach Studienskript, keine Studie mit PMID oder DOI geprüft.';
-  const OHNE = ': Praxisregel ohne geprüfte Studie.';
+  const OHNE = ': Praxisregel ohne geprüfte Studie. Uns ist keine Studie dazu bekannt.';
   const PRACTICE_RULES = Object.freeze([
-    PR('pregnancyExtra', 'Zuschlag in Schwangerschaft und Stillzeit (250 und 500 kcal pro Tag): Referenzwert der DGE, keine Studie mit PMID oder DOI geprüft. Er gilt nach der DGE nur bei Normalgewicht vor der Schwangerschaft, wünschenswerter Gewichtszunahme und unverminderter körperlicher Aktivität, in der Stillzeit bei ausschließlichem Stillen in den ersten 4 bis 6 Monaten.', ['dge2015energie'], ['safety:S1', 'safety:S1t']),
+    PR('pregnancyExtra', 'Zuschlag in Schwangerschaft und Stillzeit (250 und 500 kcal pro Tag): Referenzwert der DGE, keine Studie mit PMID oder DOI geprüft. Er gilt nach der DGE bei Normalgewicht vor der Schwangerschaft und normaler Aktivität, in der Stillzeit bei ausschließlichem Stillen in den ersten 4 bis 6 Monaten.', ['dge2015energie'], ['safety:S1', 'safety:S1t']),
     PR('postpartum', 'Wiedereinstieg nach der Geburt: Reihenfolge Beckenboden, dann Rumpf, dann Gewichte und Bauchtraining nach Kaiserschnitt erst nach 6 Wochen' + KURS + ' Sprünge und Laufen erst nach Freigabe durch Ärztin oder Physiotherapie: Christopher 2024 (Delphi-Konsens) empfiehlt vor dem Laufen ein Screening. Die Zahl „in der Regel nicht vor 12 Wochen“ ist eine Praxisregel nach der Leitlinie Goom 2019, nicht als Studie geprüft.', ['femaleAthlete', 'goom2019'], ['safety:S1b']),
-    PR('proteinLactation', 'Eiweiß in der Stillzeit: Die App zeigt den allgemeinen Bereich 1,6 bis 2,2 g pro kg. Morton 2018 untersuchte Krafttrainierende, keine Stillenden. Uns ist keine Studie dazu bekannt. In der Schwangerschaft zeigt die App keinen Bereich in Gramm.', ['morton2018'], ['macros:protein']),
-    PR('pregnancyTraining', 'Belastungsmuster in der Schwangerschaft: 15 bis 20 Wiederholungen, mindestens 3 Wiederholungen Reserve, kein Satz bis zum Muskelversagen' + OHNE + ' Uns ist keine Studie dazu bekannt.', [], ['index:loadRules']),
+    PR('proteinLactation', 'Eiweiß in Schwangerschaft und Stillzeit: Die App zeigt keinen Bereich in Gramm und keinen Tipp zu Gramm pro Mahlzeit, sondern rät zur Abstimmung mit Ärztin oder Ernährungsberatung. Morton 2018 untersuchte Krafttrainierende, keine Schwangeren oder Stillenden. Uns ist keine Studie dazu bekannt.', ['morton2018'], ['macros:protein']),
+    PR('pregnancyTraining', 'Belastungsmuster in der Schwangerschaft: 15 bis 20 Wiederholungen, mindestens 3 Wiederholungen Reserve, kein Satz bis zum Muskelversagen' + OHNE, [], ['index:loadRules']),
     PR('minor', 'Unter 18 kein Defizit und kein Überschuss' + BRIEF, ['istG'], ['safety:S2']),
     PR('harrisBenedict', 'Grundumsatz nach Harris-Benedict unter 18 Jahren und ab 36 Jahren, wenn keine fettfreie Masse eingetragen ist' + BRIEF, ['istG'], ['energy:harrisBenedict']),
     PR('targetGroups', 'Einordnung zu Fettabbau, Ausdauer, RED-S sowie Kraft- und Kampfsport' + BRIEF, ['istZ'], ['sources:istZ']),
