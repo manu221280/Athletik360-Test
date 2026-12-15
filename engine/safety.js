@@ -8,17 +8,20 @@
   const season = need({ name: 'season', path: '../domain/season.js' });
   const MAX_DEFICIT = 500;
   const DAY_MS = 86400000;
+  // Zuschläge nach DGE-Referenzwerten (sources: dge2015energie).
   const TRIMESTER_KCAL = { 1: 0, 2: 250, 3: 500 };
+  const LACTATION_KCAL = 500;
 
   const TEXT = {
     pregnant: 'Schwanger: kein Defizit. Zuschlag im 2. Trimester 250 kcal, im 3. Trimester 500 kcal. Bitte Ernährung und Training ärztlich begleiten lassen.',
-    lactating: 'Stillzeit: kein Defizit. Etwa 600 kcal pro Tag zusätzlich, dazu der Bedarf fürs Training.',
+    lactating: 'Stillzeit: kein Defizit. Zuschlag bei ausschließlichem Stillen in den ersten 4 bis 6 Monaten etwa 500 kcal pro Tag zusätzlich, dazu der Bedarf fürs Training.',
     checkup: 'Im Check-up hast du Schwangerschaft oder Geburt angegeben: kein Defizit. Trage die Details unter Körperdaten ein, damit der Zuschlag stimmt.',
     trimester: 'Gib das Trimester an, damit der Zuschlag stimmt.',
-    postpartum: 'Nach der Geburt: Wiedereinstieg Schritt für Schritt – zuerst Beckenboden, dann Rumpf, dann Gewichte. Sprünge und schwere Lasten frühestens ab Woche 6.',
+    postpartum: 'Nach der Geburt: Wiedereinstieg Schritt für Schritt. Zuerst Beckenboden, dann Rumpf, dann Gewichte. Sprünge und Laufen erst nach Freigabe durch Ärztin oder Physiotherapie, in der Regel nicht vor 12 Wochen.',
     cesarean: ' Nach Kaiserschnitt Bauchtraining erst nach 6 Wochen.',
     minor: 'Unter 18: kein Defizit und kein Überschuss, der Körper wächst noch.',
-    reds: 'Warnzeichen für zu wenig Energie angegeben: Defizit beenden und ärztlich abklären lassen.',
+    clear: 'Im Check-up wird eine ärztliche Abklärung empfohlen. Bis dahin schlägt die App kein Defizit vor.',
+    reds: 'Warnzeichen für zu wenig Energie angegeben: Nimm bis zur Abklärung kein Defizit. Lass das ärztlich abklären.',
     season: 'In der Saison kein Defizit. Abnehmen besser in der Vorbereitung oder Pause.',
     taper: 'Taper vor deinem Wettkampf: Die App schlägt kein Defizit vor, damit du mit vollen Energiespeichern und erholt startest.',
     injury: 'Verletzung eingetragen: Eiweiß im oberen Bereich halten, kein großes Defizit. Lass die Verletzung abklären.',
@@ -36,7 +39,7 @@
   }
 
   function evaluate(input, dateIso) {
-    const { nutrition, setupProfile, injuryActive } = input || {};
+    const { nutrition, setupProfile, injuryActive, consent } = input || {};
     const n = nutrition || {};
     const reasons = [];
     const notes = [];
@@ -50,7 +53,7 @@
       pregnant = true;
       noDeficit = true;
       noSurplus = true;
-      reasons.push({ id: 'S1', text: TEXT.pregnant, sources: ['femaleAthlete', 'wowdzia2023'] });
+      reasons.push({ id: 'S1', text: TEXT.pregnant, sources: ['dge2015energie'] });
       if (TRIMESTER_KCAL[life.trimester] === undefined) {
         notes.push({ id: 'S1t', text: TEXT.trimester, sources: [] });
       } else {
@@ -60,14 +63,14 @@
     if (life && life.lactating) {
       noDeficit = true;
       noSurplus = true;
-      extraKcal += 600;
-      reasons.push({ id: 'S1', text: TEXT.lactating, sources: ['femaleAthlete'] });
+      extraKcal += LACTATION_KCAL;
+      reasons.push({ id: 'S1', text: TEXT.lactating, sources: ['dge2015energie'] });
     }
     if (life && life.birthDate) {
       const diff = dayNumber(dateIso) - dayNumber(life.birthDate);
       if (diff >= 0 && diff <= 182) {
         noDeficit = true;
-        notes.push({ id: 'S1b', text: TEXT.postpartum + (life.cesarean ? TEXT.cesarean : ''), sources: ['femaleAthlete'] });
+        notes.push({ id: 'S1b', text: TEXT.postpartum + (life.cesarean ? TEXT.cesarean : ''), sources: ['christopher2024', 'goom2019', 'femaleAthlete'] });
       }
     }
 
@@ -75,11 +78,21 @@
     if (a5) {
       noDeficit = true;
       noSurplus = true;
-      if (!reasons.some((x) => x.id === 'S1')) reasons.push({ id: 'S1', text: TEXT.checkup, sources: ['femaleAthlete', 'wowdzia2023'] });
+      if (!reasons.some((x) => x.id === 'S1')) reasons.push({ id: 'S1', text: TEXT.checkup, sources: ['dge2015energie'] });
+    }
+
+    // Empfohlene Abklärung (Check-up-Frage 4 oder 5 mit Ja, nicht abgeklärt) ist eine Schutzgruppe (S3).
+    const h = setupProfile && setupProfile.health;
+    if (h && Array.isArray(h.answers) && (h.answers[3] === true || h.answers[4] === true) && !h.clearedAt) {
+      noDeficit = true;
+      reasons.push({ id: 'S3', text: TEXT.clear, sources: [] });
     }
 
     const birthYear = n.body && n.body.birthYear;
-    if (typeof birthYear === 'number' && Number.isFinite(birthYear) && energy.ageOn(birthYear, dateIso) < 18) {
+    const hasBirthYear = typeof birthYear === 'number' && Number.isFinite(birthYear);
+    // Ohne Geburtsjahr gilt die Altersangabe aus der Einwilligung.
+    const minorByConsent = !hasBirthYear && !!consent && consent.ageGroup === 'minor';
+    if ((hasBirthYear && energy.ageOn(birthYear, dateIso) < 18) || minorByConsent) {
       noDeficit = true;
       noSurplus = true;
       reasons.push({ id: 'S2', text: TEXT.minor, sources: ['istG'] });

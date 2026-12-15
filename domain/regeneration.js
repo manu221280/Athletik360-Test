@@ -5,6 +5,7 @@
   else { root.A360 = root.A360 || {}; root.A360[name] = mod; }
 })(typeof self !== 'undefined' ? self : this, 'regeneration', function (need) {
   const workouts = need({ name: 'workouts', path: './workouts.js' });
+  const progress = need({ name: 'progress', path: './progress.js' });
   const DAY = 86400000;
   const at = (iso) => Date.parse(String(iso) + 'T12:00:00Z');
   const isoOf = (t) => new Date(t).toISOString().slice(0, 10);
@@ -114,35 +115,46 @@
     return days.size;
   }
 
-  // Re-Test-Auslöser: letzter Wert einer Übung mehr als 3 % unter dem vorigen,
-  // oder die letzten zwei Re-Tests derselben Übung je schwächer als der davor.
+  // Re-Test-Auslöser: letzter Wert einer Übung im Vergleich zum vorigen "schwächer" (progress.retestCompare,
+  // dieselbe Funktion wie im Rückblick), oder die letzten zwei Vergleiche je sichtbar gesunken (gerundet unter 0 %).
+  // Ein Eintrag mit suppressed (Pause, Krankheit, Verletzung, Taper, Planwechsel seit dem vorigen Re-Test) wird nicht gewertet.
   // Nur wenn der letzte Re-Test höchstens 42 Tage zurückliegt (Praxisregel).
   function retestTrigger(retests, todayIso) {
     const by = {};
     (Array.isArray(retests) ? retests : []).forEach((r, i) => {
       const v = r ? num(r.e1rm) : null;
       if (v === null || !r.exercise) return;
-      (by[r.exercise] = by[r.exercise] || []).push({ d: String(r.date), v, i });
+      (by[r.exercise] = by[r.exercise] || []).push({ d: String(r.date), v, i, sup: r.suppressed === true });
     });
     return Object.keys(by).some((k) => {
       const sorted = by[k].sort((x, y) => (x.d < y.d ? -1 : x.d > y.d ? 1 : x.i - y.i));
-      const a = sorted.map((x) => x.v);
-      const n = a.length;
+      const n = sorted.length;
       if (n < 2) return false;
       // Zeitfenster: der letzte Re-Test dieser Übung liegt höchstens 42 Tage zurück.
       const gap = (at(todayIso) - at(sorted[n - 1].d)) / DAY;
       if (!Number.isFinite(gap) || gap > 42) return false;
-      if (a[n - 1] < a[n - 2] * 0.97 - 1e-9) return true;
-      return n >= 3 && a[n - 1] < a[n - 2] && a[n - 2] < a[n - 3];
+      const last = sorted[n - 1], prev = sorted[n - 2];
+      if (last.sup) return false;
+      const c1 = progress.retestCompare(last.v, prev.v);
+      if (c1 && c1.change === 'down') return true;
+      if (n < 3 || prev.sup) return false;
+      const c2 = progress.retestCompare(prev.v, sorted[n - 3].v);
+      return !!c1 && !!c2 && c1.pct < 0 && c2.pct < 0;
     });
   }
 
-  function r3Check(o) {
+  // R3-Auslöser einzeln (für den Begründungstext): Tagesform an mindestens 3 von 7 Tagen auffällig, Re-Test schwächer.
+  function r3Causes(o) {
     const x = o || {};
     const deficit = num(x.deficitKcal);
-    if (deficit === null || deficit <= 150) return false;
-    return lowDays(x.entries, x.todayIso) >= 3 || retestTrigger(x.retests, x.todayIso);
+    if (deficit === null || deficit <= 150) return null;
+    const form = lowDays(x.entries, x.todayIso) >= 3, retest = retestTrigger(x.retests, x.todayIso);
+    return form || retest ? { form, retest } : null;
   }
 
-  return { evDay, activeKcal, evWeek, evBand, evLowDays, evLowHint, shortSleepDays, sleepHint, readinessLow, r3Check, retestTrigger };
+  function r3Check(o) {
+    return r3Causes(o) !== null;
+  }
+
+  return { evDay, activeKcal, evWeek, evBand, evLowDays, evLowHint, shortSleepDays, sleepHint, readinessLow, r3Check, r3Causes, retestTrigger };
 });

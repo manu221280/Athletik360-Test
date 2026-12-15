@@ -49,7 +49,8 @@
 
   function e1rm(kg, reps, rir) {
     if (typeof kg !== 'number' || !Number.isFinite(kg) || kg <= 0) return null;
-    if (!Number.isInteger(reps) || reps < 1 || reps > 12) return null;
+    // Schätzung nur aus Sätzen mit 1 bis 10 Wiederholungen (Prüfregel 6)
+    if (!Number.isInteger(reps) || reps < 1 || reps > 10) return null;
     let r = 0;
     if (rir !== '' && rir !== null && rir !== undefined) {
       r = Number(rir);

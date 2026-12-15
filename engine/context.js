@@ -6,6 +6,7 @@
 })(typeof self !== 'undefined' ? self : this, 'context', function (need) {
   const energy = need({ name: 'energy', path: '../domain/energy.js' });
   const trend = need({ name: 'trend', path: '../domain/trend.js' });
+  const progress = need({ name: 'progress', path: '../domain/progress.js' });
   const macros = need({ name: 'macros', path: '../domain/macros.js' });
   const workouts = need({ name: 'workouts', path: '../domain/workouts.js' });
   const load = need({ name: 'load', path: '../domain/load.js' });
@@ -36,8 +37,9 @@
     if (!w) missing.push('weight');
 
     const safe = safety.evaluate(input, dateIso);
-    const rate = trend.weightRate(markers, dateIso);
-    const ctx = { person: null, energy: null, macros: null, trend: rate, safety: safe, recommendations: [], missing, ev: null };
+    // Gewichtstrend über 2 Wochen aus Wochenmitteln (dieselbe Funktion wie Verlauf und Rückblick).
+    const rate = progress.weightTrend(markers, dateIso, 14);
+    const ctx = { person: null, energy: null, macros: null, trend: rate, safety: safe, recommendations: [], missing, ev: null, ageKnown: energyRules.ageKnown(input) };
     if (bodyOk) {
       ctx.person = { age: energy.ageOn(b.birthYear, dateIso), weightKg: w ? w.kg : null, weightSource: w ? w.source : null };
     }
@@ -70,7 +72,7 @@
       const adjust = fin(wl.adjustKcal) ? wl.adjustKcal : 0;
       deficit = clamp(clamp(kg * pct / 100 * 7700 / 7, 0, safety.MAX_DEFICIT) - adjust, 0, safety.MAX_DEFICIT);
     }
-    const base = mode === 'deficit' ? tdee - deficit : mode === 'surplus' ? tdee * 1.10 + (nutrition.gain && fin(nutrition.gain.adjustKcal) ? nutrition.gain.adjustKcal : 0) : tdee;
+    const base = mode === 'deficit' ? tdee - deficit : mode === 'surplus' ? tdee * 1.10 + (nutrition.gain && !nutrition.gain.inactiveSince && fin(nutrition.gain.adjustKcal) ? nutrition.gain.adjustKcal : 0) : tdee;
     const target = base + safe.extraKcal;
 
     ctx.energy = {
@@ -95,7 +97,7 @@
         ? { value: wk.value, sex: b.sex, lowHint: regeneration.evLowHint(evIn), band: regeneration.evBand(wk.value, b.sex), missingReason: false }
         : { value: null, sex: b.sex, lowHint: false, band: null, missingReason: true };
     }
-    const protein = macros.protein(kg, { pregnant: safe.pregnant });
+    const protein = macros.protein(kg, { pregnant: safe.pregnant === true });
     const fatMinG = macros.fatMin(target);
     const pl = planned && typeof planned === 'object' ? planned : null;
     const dt = load.dayType(sessions, dateIso, pl ? { minutes: pl.minutes, strengthOnly: pl.strengthOnly === true } : null);

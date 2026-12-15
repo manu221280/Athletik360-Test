@@ -9,9 +9,9 @@
   const DAY_MS = 86400000;
 
   const TEXTS = {
-    deficitStrong: 'Deine Kraft sinkt. Prüfe Schlaf und Eiweiß. Hält es an, kann die App vorschlagen, das Defizit zu verkleinern.',
-    strongDown: 'Deine Kraft sinkt. Prüfe Schlaf, Stress und Erholung.',
-    weightDownStrengthKept: 'Gewicht sinkt, Kraft bleibt. Das ist ein gutes Zeichen. Ob es Fett oder Muskeln sind, kann die App nicht messen.',
+    deficitStrong: 'Deine Kraft ist möglicherweise gesunken. Prüfe Schlaf und Eiweiß. Hält es an, kann die App vorschlagen, das Defizit zu verkleinern.',
+    strongDown: 'Deine Kraft ist möglicherweise gesunken. Prüfe Schlaf, Stress und Erholung.',
+    weightDownStrengthKept: 'Gewicht sinkt, Kraft bleibt. Ob du Fett oder Muskeln verlierst, kann die App nicht messen.',
     recomp: 'Gewicht gleich, Taille kleiner, Kraft steigt: Möglicherweise weniger Fett und mehr Muskeln. Messen kann die App das nicht.',
     waistGrows: 'Die Taille wächst deutlich mit. Ein etwas kleinerer Überschuss reicht meist.'
   };
@@ -62,11 +62,17 @@
       .map((w) => ({ week: w, midDay: -(7 * w + 3), kg: buckets.get(w).sum / buckets.get(w).n, n: buckets.get(w).n }));
   }
 
-  // V1
-  function weightTrend28(markers, dateIso, opts) {
-    const minSpan = (opts && opts.minSpanDays) || 14;
+  // V1: Gewichtstrend aus Wochenmitteln, eine Funktion für alle Stellen (Regel 6, 8).
+  // days 28: Verlauf, Rückblick, E6g (mindestens 4 Werte, 14 Tage Spanne).
+  // days 14: E6, S5, Ziel "Aktuell" (Wochenmittel der letzten 7 Tage gegen die 7 Tage davor, je Woche mindestens 2 Messungen).
+  // pctPerWeek ist auf 0,1 gerundet; Entscheidungen nutzen genau diesen Wert (Regel 9).
+  function weightTrend(markers, dateIso, days, opts) {
+    const len = Number.isInteger(days) && days >= 14 ? days : 28;
+    const short = len <= 14;
+    const minSpan = (opts && opts.minSpanDays) || (short ? 0 : 14);
     const minWeeks = (opts && opts.minWeeks) || 2;
-    const win = windowOf(dateIso, opts, 28);
+    const minPerWeek = (opts && opts.minPerWeek) || (short ? 2 : 0);
+    const win = windowOf(dateIso, opts, len);
     const endIso = (opts && opts.to) || dateIso;
     const weeks = Math.ceil((-win.startRel + 1) / 7);
     const inWin = [];
@@ -83,6 +89,7 @@
       return rel >= win.startRel;
     }), endIso, weeks);
     if (wm.length < Math.max(2, minWeeks)) return null;
+    if (minPerWeek && (wm.length < weeks || wm.some((w) => w.n < minPerWeek))) return null;
     const n = wm.length;
     const mx = wm.reduce((s, p) => s + p.midDay, 0) / n;
     const my = wm.reduce((s, p) => s + p.kg, 0) / n;
@@ -138,6 +145,69 @@
     return out;
   }
 
+  function isoOfDay(n) {
+    return new Date(n * DAY_MS).toISOString().slice(0, 10);
+  }
+
+  // Ein Kraftvergleich für Verlauf (strengthTrend), Rückblick, R3 und Defizit-Hinweis: Schwelle 3 % (Praxisregel, Quellen-Seite).
+  // Die Stufe folgt dem angezeigten, auf ganze Prozent gerundeten Wert (−3 % ist schwächer, −2 % gleich).
+  // opts.reps: Re-Test ohne Zusatzgewicht (Wiederholungen plus RIR). Dann zählt eine Änderung zusätzlich erst ab
+  // 2 Wiederholungen, weil eine Wiederholung und eine geschätzte Reserve im Messfehler liegen (Praxisregel).
+  const MIN_REPS_DIFF = 2;
+  function retestCompare(cur, prev, opts) {
+    const a = num(cur), b = num(prev);
+    if (a === null || b === null || a <= 0 || b <= 0) return null;
+    const raw = (a / b - 1) * 100;
+    let pct = Math.sign(raw) * Math.round(Math.abs(raw) + 1e-9);
+    if (Object.is(pct, -0)) pct = 0;
+    let change = pct >= 3 ? 'up' : (pct <= -3 ? 'down' : 'same');
+    if (opts && opts.reps && Math.abs(a - b) < MIN_REPS_DIFF - 1e-9) change = 'same';
+    return { change, pct };
+  }
+
+  // Eine Unterdrückung für alle Aussagen über Kraftabfall im Zeitraum [from, to].
+  // Gründe: Taper, Pausengrund (nicht frei), Verletzung oder Infekt aus dem Check-up, Pause über 14 Tage
+  // (mit der letzten Einheit vor dem Zeitraum), Planwechsel (Pläne am Anfang und am Ende verschieden).
+  function strengthSuppression(sessions, opts) {
+    const o = opts || {};
+    const from = dayNumber(o.from), to = dayNumber(o.to);
+    if (!Number.isFinite(from) || !Number.isFinite(to)) return null;
+    if (o.inTaper) return 'taper';
+    const days = [];
+    for (const s of sessions || []) {
+      if (!workouts.countsAsStrength(s)) continue;
+      const d = dayNumber(s.date);
+      if (Number.isFinite(d) && d <= to) days.push({ d, planId: typeof s.planId === 'string' && s.planId ? s.planId : null });
+    }
+    days.sort((a, b) => a.d - b.d);
+    const overlaps = (start, stop) => (start === null || start <= to) && (stop === null || stop >= from);
+    for (const r of o.pauseReasons || []) {
+      if (!r || !r.reason || r.reason === 'frei') continue;
+      const since = dayNumber(r.since);
+      if (!Number.isFinite(since)) continue;
+      const next = days.find((x) => x.d > since);
+      if (overlaps(since, next ? next.d : null)) return 'pauseReason';
+    }
+    const period = (list, id) => {
+      for (const p of list || []) {
+        if (!p) continue;
+        const a = p.since ? dayNumber(p.since) : null, b = p.endedAt ? dayNumber(p.endedAt) : null;
+        if (overlaps(Number.isFinite(a) ? a : null, Number.isFinite(b) ? b : null)) return id;
+      }
+      return null;
+    };
+    const hp = period(o.injuries, 'injury') || period(o.illnesses, 'illness');
+    if (hp) return hp;
+    const before = days.filter((x) => x.d < from).pop();
+    const inWin = [...new Set(days.filter((x) => x.d >= from).map((x) => x.d))];
+    const chain = (before ? [before.d] : []).concat(inWin);
+    for (let i = 1; i < chain.length; i++) if (chain[i] - chain[i - 1] > 14) return 'pause';
+    const first = new Set(days.filter((x) => x.planId && x.d >= from && x.d <= from + 13).map((x) => x.planId));
+    const last = new Set(days.filter((x) => x.planId && x.d >= to - 13 && x.d >= from).map((x) => x.planId));
+    if (first.size && last.size && (first.size !== last.size || [...first].some((x) => !last.has(x)))) return 'planSwitch';
+    return null;
+  }
+
   function strengthTrend(sessions, dateIso, opts) {
     const end = dayNumber((opts && opts.to) || dateIso);
     const start = opts && opts.from ? dayNumber(opts.from) : end - 55;
@@ -172,8 +242,9 @@
     let exercises = [];
     for (const rec of ex.values()) {
       if (rec.a.length < 2 || rec.b.length < 2) continue;
-      const pct = round((Math.max(...rec.b) / Math.max(...rec.a) - 1) * 100, 0.1);
-      exercises.push({ name: rec.name, pct, direction: pct > 3 ? 'up' : (pct < -3 ? 'down' : 'same'), isNew: !rec.before, sets: rec.sets });
+      // Dieselbe Schwelle und Rundung wie beim Re-Test (Regel 8): ganze Prozent, ab ±3 % stärker oder schwächer.
+      const c = retestCompare(Math.max(...rec.b), Math.max(...rec.a));
+      exercises.push({ name: rec.name, pct: c.pct, direction: c.change, isNew: !rec.before, sets: rec.sets });
     }
     if (!exercises.length) return null;
 
@@ -183,17 +254,8 @@
     const down = exercises.filter((x) => x.direction === 'down' && !x.isNew).length;
     let direction = up * 2 > total ? 'up' : (down * 2 > total ? 'down' : 'same');
 
-    // Unterdrückung von "schwächer"
-    let suppressed = null;
-    if (opts && opts.inTaper) suppressed = 'taper';
-    if (!suppressed) {
-      const reasons = (opts && opts.pauseReasons) || [];
-      if (reasons.some((r) => r && r.reason && r.reason !== 'frei' && dayNumber(r.since) >= start && dayNumber(r.since) <= end)) suppressed = 'pauseReason';
-    }
-    if (!suppressed) {
-      const days = [...new Set(list.filter((x) => x.d >= start).map((x) => x.d))];
-      for (let i = 1; i < days.length; i++) if (days[i] - days[i - 1] > 14) { suppressed = 'pause'; break; }
-    }
+    // Unterdrückung von "schwächer" (eine Funktion für Verlauf, Rückblick und R3)
+    const suppressed = strengthSuppression(sessions, Object.assign({}, opts || {}, { from: isoOfDay(start), to: isoOfDay(end) }));
     if (suppressed && direction === 'down') direction = 'same';
 
     exercises.sort((x, y) => y.sets - x.sets);
@@ -217,5 +279,5 @@
     return null;
   }
 
-  return { weeklyMeans, weightTrend28, waistTrend28, strengthTrend, reading, TEXTS };
+  return { weeklyMeans, weightTrend, waistTrend28, strengthTrend, strengthSuppression, retestCompare, reading, TEXTS };
 });

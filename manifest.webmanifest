@@ -1,7 +1,7 @@
 {
   "name": "Athletik 360 TEST",
   "short_name": "A360 TEST",
-  "description": "Kraft, Ausdauer und Athletik – dein Trainingstagebuch",
+  "description": "Kraft, Ausdauer und Athletik: dein Trainingstagebuch",
   "lang": "de",
   "id": "athletik360-test",
   "start_url": "./index.html",

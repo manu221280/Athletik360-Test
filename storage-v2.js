@@ -31,6 +31,10 @@ const StorageV2 = (() => {
   }
   async function get(key){await open();const tx=connection.transaction('data','readonly');return request(tx.objectStore('data').get(key));}
   async function put(key,value){await open();return transaction('data','readwrite',st=>st.put(value,key));}
+  async function remove(key){await open();return transaction('data','readwrite',st=>st.delete(key));}
+  // Alle Daten löschen (nur nach Rückfrage im Sperrschritt Einwilligung): Daten und Sicherungen dieses Speichers.
+  // initialized bleibt gesetzt, damit alte localStorage-Daten nicht erneut übernommen werden.
+  async function clearAll(){await open();await transaction('snapshots','readwrite',st=>st.clear());await transaction('data','readwrite',st=>{st.clear();st.put(true,'initialized');});}
   async function putMany(values){await open();return transaction('data','readwrite',st=>{for(const [key,value] of Object.entries(values))st.put(value,key);});}
   async function snapshot(reason,payload){
     await open();
@@ -51,7 +55,11 @@ const StorageV2 = (() => {
     if(!Array.isArray(sessions)||!Array.isArray(markers))throw new Error('Alte Daten konnten nicht sicher geprüft werden.');
     const legacy={sessions,markers,draft,rest};
     await snapshot('migration-localStorage-v1',legacy);
-    await putMany({initialized:true,sessions,markers,draft,rest,storageSchemaVersion:2,migratedAt:new Date().toISOString()});
+    // Seit N12-1 läuft die Übernahme erst nach der Einwilligung. Ein Schlüssel, den es in localStorage nicht gibt,
+    // überschreibt keinen schon vorhandenen Wert in IndexedDB (kein Datenverlust, Regel 10).
+    const has=(key)=>{try{return localStorage.getItem(key)!==null;}catch{return false;}};
+    const keep=async(name,key,value)=>{if(has(key))return value;const cur=await get(name);return cur===undefined?value:cur;};
+    await putMany({initialized:true,sessions:await keep('sessions','athletik2027_v1',sessions),markers:await keep('markers','athletik360_healthmarkers_v1',markers),draft:await keep('draft','athletik360_draft_v13',draft),rest:await keep('rest','athletik360_timer_v13',rest),storageSchemaVersion:2,migratedAt:new Date().toISOString()});
     // Deliberately do not delete legacy localStorage keys: rollback remains possible.
   }
   async function dailySnapshot(sessions,markers){
@@ -68,5 +76,5 @@ const StorageV2 = (() => {
     await transaction('snapshots','readwrite',st=>{for(const x of drop)st.delete(x.id)});return drop.length;
   }
   async function listSnapshots(){await open();return request(connection.transaction('snapshots','readonly').objectStore('snapshots').getAll());}
-  return {DB_NAME,open,get,put,putMany,snapshot,migrateLegacy,dailySnapshot,listSnapshots,pruneDaily};
+  return {DB_NAME,TEST,open,get,put,remove,clearAll,putMany,snapshot,migrateLegacy,dailySnapshot,listSnapshots,pruneDaily};
 })();

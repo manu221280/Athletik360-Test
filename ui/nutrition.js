@@ -6,6 +6,7 @@
 })(typeof self !== 'undefined' ? self : this, 'nutritionUI', function (need) {
   const explain = need({ name: 'explain', path: '../engine/explain.js' });
   const goal = need({ name: 'goal', path: '../domain/goal.js' });
+  const energyRules = need({ name: 'energyRules', path: '../engine/rules/energy.js' });
 
   const esc = (s) => String(s == null ? '' : s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   const num = (x) => Number(x).toLocaleString('de-DE');
@@ -17,6 +18,13 @@
   };
 
   const dateDe = (iso) => { const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(String(iso)); return m ? `${m[3]}.${m[2]}.${m[1].slice(2)}` : ''; };
+
+  // Grenzen aus domain/goal.js (0,25 und 1 % pro Woche).
+  const PACE_TEXT = {
+    slow: 'sehr langsam, im Bereich der Tagesschwankungen.',
+    ok: 'Dein Tempo liegt im üblichen Bereich von 0,25 bis 1 % pro Woche.',
+    tooFast: 'Dein Tempo liegt über dem üblichen Bereich. Das kann den Muskelerhalt erschweren.',
+  };
 
   function goalHTML(ctx, nutrition, dateIso) {
     const wl = nutrition && nutrition.weightLoss;
@@ -35,16 +43,16 @@
     else if (p.status === 'slow' || p.status === 'ok' || p.status === 'tooFast') {
       const head = `Ziel: ${g} bis ${dateDe(wl.targetDate)}.`;
       const x = num1(p.neededPct);
-      // Tempo-Stufen sind eine Praxisregel (siehe Quellen); bewusst ohne Gedankenstrich.
-      if (p.status === 'slow') out = line(`${head} Dafür brauchst du etwa ${x} % pro Woche: sehr langsam, im Bereich der Tagesschwankungen.`);
-      else if (p.status === 'ok') out = line(`${head} Dafür brauchst du etwa ${x} % pro Woche: gesundes Tempo.`);
-      else out = line(`${head} Dafür bräuchtest du etwa ${x} % pro Woche: zu schnell, das Risiko für Muskelverlust steigt. Mit 1 % pro Woche erreichst du das Ziel etwa am ${dateDe(p.dateAt1Pct)}.`);
+      // Tempo-Stufen sind eine Praxisregel (siehe Quellen); Texte von Manuel am 15.12.2026 vorgegeben (Paket G).
+      if (p.status === 'slow') out = line(`${head} Dafür brauchst du etwa ${x} % pro Woche: ${PACE_TEXT.slow}`);
+      else if (p.status === 'ok') out = line(`${head} Dafür brauchst du etwa ${x} % pro Woche. ${PACE_TEXT.ok}`);
+      else out = line(`${head} Dafür bräuchtest du etwa ${x} % pro Woche. ${PACE_TEXT.tooFast} Mit 1 % pro Woche erreichst du das Ziel etwa am ${dateDe(p.dateAt1Pct)}.`);
       if (dayNumber(wl.targetDate) - dayNumber(dateIso) < 28) out += `<p class="hint nutri-hint">${esc('Bis zum Zieldatum sind es weniger als 4 Wochen. So kurz schwankt das Gewicht stark, das Tempo ist nur grob.')}</p>`;
       const r = ctx.trend && ctx.trend.pctPerWeek;
       if (Number.isFinite(r)) out += line(`Aktuell: etwa ${(r < 0 ? '−' : r > 0 ? '+' : '')}${num1(Math.abs(r))} % pro Woche.`);
     }
     if (!out) return '';
-    return out + '<p class="hint nutri-hint">Das Ziel ändert dein Energieziel nicht. Die App bleibt beim gesunden Tempo.</p>';
+    return out + '<p class="hint nutri-hint">Das Ziel ändert dein Energieziel nicht. Die App bleibt im üblichen Bereich.</p>';
   }
 
   const PAL = [
@@ -63,7 +71,7 @@
     reason = reason.replace(/\s+/g, ' ').trim();
     const why = reason ? `<details class="nutri-why"><summary>Warum?</summary><p class="hint">${esc(reason)}</p></details>` : '';
     const rid = esc(rec.id);
-    const btns = rec.action ? `<div class="nutri-btns"><button type="button" class="primary" onclick="nutritionAccept('${rid}')">Übernehmen</button><button type="button" onclick="nutritionDismiss('${rid}')">Nicht jetzt</button></div>` : '';
+    const btns = rec.action ? `<div class="nutri-btns"><button type="button" class="primary" onclick="nutritionAccept('${rid}')">Übernehmen</button><button type="button" onclick="nutritionDismiss('${rid}')">Ausblenden</button></div>` : '';
     return `<div class="nutri-rec"><p>${esc(rec.text)}</p>${btns}${why}</div>`;
   }
 
@@ -99,16 +107,17 @@
     if (!day) return '';
     const kg = ctx.person && ctx.person.weightKg;
     const tips = [];
+    const proteinHidden = !!(ctx.macros && ctx.macros.protein && ctx.macros.protein.hidden);
     const gram = Number.isFinite(kg) ? ` je etwa ${num(Math.round(kg * 0.25))} bis ${num(Math.round(kg * 0.4))} g` : '';
-    tips.push(`Verteile dein Eiweiß auf mindestens 4 Mahlzeiten, etwa alle 3 bis 4 Stunden,${gram || ' je etwa 0,25 bis 0,4 g pro kg Körpergewicht'}.`);
+    if (!proteinHidden) tips.push(`Verteile dein Eiweiß auf mindestens 4 Mahlzeiten, etwa alle 3 bis 4 Stunden,${gram || ' je etwa 0,25 bis 0,4 g pro kg Körpergewicht'}.`);
     const list = Array.isArray(day.sessions) ? day.sessions : [];
     // N2: ab lang, bei geplantem Plan mit bekannter Dauer und bei geplantem Plan ohne bekannte Dauer (Karte zeigt „Heute geplant: Plan“).
     if (day.type === 'long' || day.type === 'veryLong' || day.planned === true || (!list.length && day.planName)) tips.push(N2_TXT);
     const endu = list.filter((x) => x.type === 'cardio' && hard(x));
     if (endu.some((x) => x.minutes >= 90)) tips.push(N3_TXT);
     if (endu.some((x) => x.minutes >= 150)) tips.push(N3B_TXT);
-    // F2b: bei Warnzeichen für RED-S (S4) und unter 18 (S2) kein Wiegen und keine Gewichtsgrenze.
-    const short = !!(ctx.safety && (ctx.safety.reasons || []).some((r) => r.id === 'S4' || r.id === 'S2'));
+    // F2b: in Schutzgruppen und bei unbekanntem Alter kein Wiegen und keine Gewichtsgrenze (dieselbe Funktion wie Verlauf, Regel 8).
+    const short = energyRules.protectedView(ctx);
     if (endu.some((x) => x.minutes >= 60)) tips.push(short ? F2_SHORT : F2_TXT);
     return `<details class="nutri-why"><summary>Tipps für heute</summary><ul class="nutri-src">${tips.map((t) => `<li>${esc(t)}</li>`).join('')}</ul></details>`;
   }
@@ -126,7 +135,20 @@
     return t;
   }
 
-  const R3_TEXT = 'Dein Defizit ist aktiv und deine Tagesform war an mehreren Tagen auffällig. Überlege, das Defizit um etwa 150 kcal zu verkleinern. Achte auf Warnzeichen: ständige Müdigkeit, häufige Infekte oder Verletzungen, bei Frauen ausbleibende Periode. Das ist keine Diagnose. Halten Beschwerden an, lass das ärztlich abklären.';
+  // R3 als Vorschlag mit Übernehmen und Ausblenden (Regel 3). Der Text nennt den Auslöser, der Grund alle möglichen.
+  const R3_CAUSE = { form: 'deine Tagesform war an mehreren Tagen auffällig', retest: 'dein letzter Re-Test war schwächer' };
+  const R3_WARN = 'Achte auf Warnzeichen: ständige Müdigkeit, häufige Infekte oder Verletzungen, bei Frauen ausbleibende Periode. Das ist keine Diagnose. Halten Beschwerden an, lass das ärztlich abklären.';
+  function r3Rec(causes) {
+    const c = causes && typeof causes === 'object' ? causes : { form: true, retest: false };
+    const parts = [c.form ? R3_CAUSE.form : null, c.retest ? R3_CAUSE.retest : null].filter(Boolean);
+    return {
+      id: 'R3', category: 'health', priority: 60,
+      text: `Dein Defizit ist aktiv und ${parts.join(' und ')}. Vorschlag: Defizit um 150 kcal verkleinern. ${R3_WARN}`,
+      reason: 'Die App schlägt das vor, wenn dein Defizit über 150 kcal liegt und deine Tagesform an mindestens 3 von 7 Tagen auffällig war oder dein Re-Test schwächer war. Ein kleineres Defizit kann die Erholung erleichtern.',
+      sources: [], evidence: 'C', kind: 'Erfahrungswert', needsDeficit: true,
+      action: { type: 'adjustKcal', delta: 150 },
+    };
+  }
 
   // D1 bis D3: Protokoll der Anpassungen (neueste zuerst, höchstens 50) und Rückgängig (nur der neueste angenommene Eintrag, bis 7 Tage).
   const MAX_DECISIONS = 50, UNDO_DAYS = 7;
@@ -153,6 +175,8 @@
     const obj = nutrition[targetKey(e.ruleId)];
     // Nur das Objekt, das diese Übernahme geändert hat (nicht ein später neu angelegtes).
     if (!obj || typeof obj !== 'object' || obj.adjustedAt !== e.date) return null;
+    // Ruhendes gain (außerhalb des Überschusses): adjustKcal wirkt gerade nicht, also kein Rückgängig.
+    if (obj.inactiveSince) return null;
     if (e.since && obj.since !== e.since) return null;
     return e;
   }
@@ -183,23 +207,44 @@
   }
 
   function gainTxt(nutrition) {
-    const adj = nutrition && nutrition.gain && Number(nutrition.gain.adjustKcal);
-    if (!Number.isFinite(adj) || adj === 0) return 'Muskelaufbau: 10 % über dem Bedarf (Bereich 10–20 %).';
+    const adj = nutrition && nutrition.gain && !nutrition.gain.inactiveSince && Number(nutrition.gain.adjustKcal);
+    if (!Number.isFinite(adj) || adj === 0) return 'Muskelaufbau: 10 % über dem Bedarf (Bereich 10 bis 20 %).';
     return `Muskelaufbau: 10 % über dem Bedarf ${adj > 0 ? 'plus' : 'minus'} ${num(Math.abs(adj))} kcal angepasst.`;
   }
 
   // Lebenszyklus von gain: folgt dem Energiemodus. Gibt das neue Objekt zurück oder null, wenn sich nichts ändert.
-  // Schutzgruppe (S1, S1b, S2, S4): kein gain, damit die Wartezeit erst nach dem Schutzzeitraum beginnt.
+  // gain wird nie gelöscht (Regel 3): Außerhalb des Überschusses oder in einer Schutzgruppe markiert inactiveSince es,
+  // adjustKcal wirkt dann nicht. Beim Wiedereintritt fällt inactiveSince weg, die übernommene Anpassung gilt wieder.
+  // resumedAt startet die Wartezeit für E6g neu, weil der Trend sonst Wochen außerhalb des Überschusses enthält.
   function syncGain(nutrition, mode, todayIso, protectedGroup) {
     if (!nutrition || typeof nutrition !== 'object' || !mode) return null;
+    const g = nutrition.gain;
     if (mode === 'surplus' && !protectedGroup) {
-      if (nutrition.gain) return null;
-      return { ...nutrition, gain: { since: todayIso, adjustKcal: 0 } };
+      if (!g) return { ...nutrition, gain: { since: todayIso, adjustKcal: 0 } };
+      if (!g.inactiveSince) return null;
+      const gain = { ...g, resumedAt: todayIso };
+      delete gain.inactiveSince;
+      return { ...nutrition, gain };
     }
-    if (!nutrition.gain) return null;
-    const next = { ...nutrition };
-    delete next.gain;
-    return next;
+    if (!g || g.inactiveSince) return null;
+    return { ...nutrition, gain: { ...g, inactiveSince: todayIso } };
+  }
+
+  // Lebenszyklus von weightLoss wie bei gain: Außerhalb des Defizits (Schutzgruppe, Taper, Saison) merkt pausedSince
+  // den Beginn der Ruhe. Beim Wiedereintritt ins Defizit fällt pausedSince weg und resumedAt startet die 14 Tage für E6 neu.
+  // Gibt das neue Objekt zurück oder null, wenn sich nichts ändert. Nichts wird gelöscht außer pausedSince.
+  function syncWeightLoss(nutrition, mode, todayIso) {
+    if (!nutrition || typeof nutrition !== 'object' || !mode) return null;
+    const wl = nutrition.weightLoss;
+    if (!wl || typeof wl !== 'object') return null;
+    if (mode === 'deficit') {
+      if (!wl.pausedSince) return null;
+      const next = { ...wl, resumedAt: todayIso };
+      delete next.pausedSince;
+      return { ...nutrition, weightLoss: next };
+    }
+    if (wl.pausedSince) return null;
+    return { ...nutrition, weightLoss: { ...wl, pausedSince: todayIso } };
   }
 
   function cardHTML(ctx, nutrition, dateIso, extra) {
@@ -229,22 +274,29 @@
     const target = Math.round(e.target / 10) * 10;
     const c = m.carbs;
     const cMin = Math.round(c.min), cMax = Math.round(c.max);
-    const carbLine = cMin === cMax ? `ca. ${num(cMax)} g pro Tag` : `${num(cMin)}–${num(cMax)} g pro Tag`;
-    const carbCap = c.capped ? '<p class="hint nutri-hint">Dein Energieziel lässt gerade weniger Kohlenhydrate zu als empfohlen. Iss zuerst genug Eiweiß und Fett.</p>' : '';
+    const carbLine = cMin === cMax ? `ca. ${num(cMax)} g pro Tag` : `${num(cMin)} bis ${num(cMax)} g pro Tag`;
+    const carbCap = c.capped ? '<p class="hint nutri-hint">Dein Energieziel lässt gerade weniger Kohlenhydrate zu als empfohlen.</p>' : '';
     const lines = [
       `<p class="nutri-line"><b>Energie:</b> ca. ${num(target)} kcal pro Tag · ${esc(e.kind)}</p>`,
-      `<p class="nutri-line"><b>Eiweiß:</b> ${num(Math.round(m.protein.min))}–${num(Math.round(m.protein.max))} g pro Tag</p>`,
+      m.protein.hidden
+        ? '<p class="nutri-line"><b>Eiweiß:</b> In der Schwangerschaft bitte ärztlich oder mit Ernährungsberatung abstimmen.</p>'
+        : `<p class="nutri-line"><b>Eiweiß:</b> ${num(Math.round(m.protein.min))} bis ${num(Math.round(m.protein.max))} g pro Tag</p>`,
       `<p class="nutri-line"><b>Fett:</b> mindestens ${num(Math.round(m.fatMinG))} g pro Tag</p>`,
       `<p class="nutri-line"><b>Kohlenhydrate:</b> ${carbLine}</p>`,
     ].join('') + carbCap;
     const cunn = e.method === 'cunningham';
     const formulaLi = cunn
       ? `Formel: Cunningham-Formel mit deinem Körperfett (${num1(e.bodyFatPct)} %), fettfreie Masse ca. ${num1(e.ffmKg)} kg, Grundumsatz ca. ${num(Math.round(e.bmr))} kcal`
-      : `Formel: ${e.method === 'tenHaaf' ? 'Ten-Haaf-Formel (Alter 18–35)' : 'Harris-Benedict-Formel'}, Grundumsatz ca. ${num(Math.round(e.bmr))} kcal`;
+      : `Formel: ${e.method === 'tenHaaf' ? 'Ten-Haaf-Formel (Alter 18 bis 35)' : 'Harris-Benedict-Formel'}, Grundumsatz ca. ${num(Math.round(e.bmr))} kcal`;
     const carbLi = `Kohlenhydrate: ${num((c.perKg || [3, 5])[0])} bis ${num((c.perKg || [3, 5])[1])} g pro kg Körpergewicht`;
     const bfLi = (cunn || sf.pregnant || (ctx.person && ctx.person.age < 18)) ? '' : '<li>Trägst du unter Analyse deinen Körperfettanteil ein, rechnet die App genauer.</li>';
     const modeTxt = e.mode === 'deficit' ? `Abnehmen: ${num(Math.round(e.deficit))} kcal unter dem Bedarf.` : e.mode === 'surplus' ? gainTxt(nutrition) : 'Gewicht halten.';
     const palLegacyLi = (Number(e.palBonusLegacyKcal) > Number(e.palBonusKcal || 0)) ? `<li>${esc('Der Bewegungszuschlag zählt jetzt nur Einheiten mit abgehaktem Satz und Dauer ab 30 Minuten, deshalb ist dein Energieziel niedriger.')}</li>` : '';
+    // Bedingungen des Zuschlags (Referenzwert, Quelle nur auf der Quellen-Seite).
+    const life = nutrition.lifeStage || {};
+    let extraLi = '';
+    if (e.extraKcal && sf.pregnant) extraLi += `<li>${esc('Der Zuschlag gilt bei Normalgewicht vor der Schwangerschaft, einer Gewichtszunahme von etwa 12 kg bis zum Ende und gleicher körperlicher Aktivität.')}</li>`;
+    if (life.lactating) extraLi += `<li>${esc('Der Zuschlag in der Stillzeit gilt bei ausschließlichem Stillen in den ersten 4 bis 6 Monaten.')}</li>`;
     const ev = ctx.ev;
     let evLi = '', evOpen = '';
     if (ev) {
@@ -253,12 +305,12 @@
         evLi = `<li>${esc(`Energieverfügbarkeit (geplant, Mittel 7 Tage): ${ev.value < 0 ? 'minus ' + num(Math.abs(ev.value)) : num(ev.value)} kcal pro kg fettfreie Masse. Berechnet aus deinem Energieziel minus Trainingsverbrauch (Schätzung der Uhr).`)}</li>`;
         if (ev.sex === 'm') evLi += `<li>${esc('Für Männer gibt es keinen gesicherten Grenzwert. Studien zeigen, dass Männer erst bei stärkerem Defizit reagieren. Es gibt aber deutlich weniger Daten als zu Frauen, und auch Männer können betroffen sein.')}</li>`;
         else if (ev.lowHint) evOpen = `<div class="nutri-ev-open"><p class="hint nutri-hint">${esc('Deine geplante Energieverfügbarkeit lag an mehreren Tagen unter 30. Das kann das Risiko für Zyklusstörungen erhöhen. Prüf die Gesundheitsfragen zu Warnzeichen. Das ist keine Diagnose.')}</p><button type="button" onclick="nutritionOpen()">Gesundheitsfragen</button></div>`;
-        else if (ev.band === 'reduced' || ev.band === 'low') evLi += `<li>${esc('Unter dem Bereich von etwa 45.' + (e.mode === 'deficit' ? ' Beim geplanten Abnehmen für kurze Zeit üblich.' : ''))}</li>`;
+        else if (ev.band === 'reduced' || ev.band === 'low') evLi += `<li>${esc('Unter dem Bereich von etwa 45.')}</li>`;
       }
     }
-    const r3HTML = (extra && extra.r3 === true && ctx.r3Allowed !== false && Number(e.deficit) > 150)
-      ? `<div class="nutri-r3"><p class="hint nutri-hint">${esc(R3_TEXT)}</p><button type="button" onclick="nutritionOpen()">Defizit anpassen</button></div>` : '';
-    const why = `<details class="nutri-why"><summary>Warum?</summary><ul class="nutri-src"><li>${esc(formulaLi)}</li><li>Alltag: Faktor ${esc(num(e.pal))}${e.palBonusKcal ? `, dazu ${esc(num(e.palBonusKcal))} kcal Zuschlag für regelmäßiges Training` : ''}</li><li>Bedarf: ca. ${num(Math.round(e.tdee))} kcal. ${esc(modeTxt)}${e.extraKcal ? ` Zuschlag: ${num(e.extraKcal)} kcal.` : ''}</li><li>${esc(carbLi)}</li>${palLegacyLi}${evLi}${dayWhy(ctx)}${bfLi}</ul></details>${evOpen}`;
+    const r3On = extra && extra.r3 && ctx.r3Allowed !== false && Number(e.deficit) > 150 && !(dis.R3 && dayNumber(dis.R3) > limit);
+    const r3HTML = r3On ? `<div class="nutri-r3">${recHTML(r3Rec(extra.r3), [])}</div>` : '';
+    const why = `<details class="nutri-why"><summary>Warum?</summary><ul class="nutri-src"><li>${esc(formulaLi)}</li><li>Alltag: Faktor ${esc(num(e.pal))}${e.palBonusKcal ? `, dazu ${esc(num(e.palBonusKcal))} kcal Zuschlag für regelmäßiges Training` : ''}</li><li>Bedarf: ca. ${num(Math.round(e.tdee))} kcal. ${esc(modeTxt)}${e.extraKcal ? ` Zuschlag: ${num(e.extraKcal)} kcal.` : ''}</li>${extraLi}<li>${esc(carbLi)}</li>${palLegacyLi}${evLi}${dayWhy(ctx)}${bfLi}</ul></details>${evOpen}`;
     return `${head}${lines}${goalHTML(ctx, nutrition, dateIso)}${why}${r3HTML}${hintHTML}${ctx.day ? `<p class="nutri-line">${esc(todayLine(ctx.day))}</p>` : ''}${tipsHTML(ctx)}${recs.map((r) => recHTML(r, hints.map((h) => h.text))).join('')}${decisionsHTML(nutrition, dateIso)}${edit}${foot}`;
   }
 
@@ -285,7 +337,7 @@
 <fieldset id="nutriGain" class="nutri-fs" data-goal="${gainGoal ? '1' : ''}"${gainGoal && !wl ? '' : ' hidden'}><legend>Wie lange trainierst du schon regelmäßig mit Gewichten?</legend>${ly}<p class="hint">Die App prüft damit, ob deine Zunahme zum Muskelaufbau passt.</p></fieldset>
 <div id="nutriFemale" class="nutri-fs"${f ? '' : ' hidden'}>
 <label class="nutri-opt"><input type="checkbox" name="pregnant"${chk(life.pregnant)}> <span>Ich bin schwanger</span></label>
-<label>Trimester<select name="trimester"><option value="">–</option>${tri}</select></label>
+<label>Trimester<select name="trimester"><option value="">bitte wählen</option>${tri}</select></label>
 <label class="nutri-opt"><input type="checkbox" name="lactating"${chk(life.lactating)}> <span>Ich stille</span></label>
 <label>Entbunden am<input type="date" name="birthDate" value="${val(life.birthDate)}"></label>
 <label class="nutri-opt"><input type="checkbox" name="cesarean"${chk(life.cesarean)}> <span>Kaiserschnitt</span></label></div>
@@ -321,6 +373,9 @@
     let weightLoss = null;
     if (checked('loss')) weightLoss = { since: (old && old.since) || dateIso, adjustKcal: old && Number.isFinite(old.adjustKcal) ? old.adjustKcal : 0 };
     if (weightLoss && old && old.adjustedAt) weightLoss.adjustedAt = old.adjustedAt;
+    // N8-1: Ruhe und Wiedereintritt bleiben erhalten, sonst begänne die Wartezeit für E6 falsch.
+    if (weightLoss && old && old.pausedSince) weightLoss.pausedSince = old.pausedSince;
+    if (weightLoss && old && old.resumedAt) weightLoss.resumedAt = old.resumedAt;
     if (weightLoss) {
       const tk = q('targetKg') ? q('targetKg').value.trim() : '';
       const td = q('targetDate') ? q('targetDate').value.trim() : '';
@@ -351,22 +406,22 @@
       // Warnzeichen gelten unabhängig vom Abnehmen (Stufe 1). Ohne Haken und ohne Abnehmen bleibt das Feld wie bisher leer.
       if (weightLoss || rf2.periodMissing || rf2.oftenInjuredOrIll || rf2.alwaysExhausted) redsFlags = rf2;
     }
+    // Basis ist der bisherige Stand: unbekannte Felder (z. B. aus neueren Sicherungen) und gain bleiben erhalten (R10-3, R3-2).
     const value = {
+      ...(prev && typeof prev === 'object' ? prev : {}),
       body: { heightCm: height, birthYear: by, sex, pal },
       weightLoss, lifeStage, redsFlags,
       dismissed: (prev && prev.dismissed) || {},
     };
-    if (prev && Array.isArray(prev.decisions)) value.decisions = prev.decisions;
     // Muskelaufbau ohne Abnehmwunsch: gain anlegen oder behalten, Erfahrung aus dem Formular.
     const oldGain = (prev && prev.gain) || null;
     if (opts && opts.goal === 'hypertrophy' && !weightLoss) {
       value.gain = oldGain ? { ...oldGain } : { since: dateIso, adjustKcal: 0 };
       const ly = radio('liftingYears');
       if (ly === 'lt1' || ly === '1to3' || ly === 'gt3') value.liftingYears = ly;
-      else if (prev && prev.liftingYears) value.liftingYears = prev.liftingYears;
-    } else if (prev && prev.liftingYears) value.liftingYears = prev.liftingYears;
+    }
     return { ok: true, value };
   }
 
-  return { cardHTML, formHTML, readForm, syncGain, recordDecision, undoableDecision, undoDecision, decisionLine, decisionsHTML };
+  return { cardHTML, formHTML, readForm, syncGain, syncWeightLoss, r3Rec, recordDecision, undoableDecision, undoDecision, decisionLine, decisionsHTML, PACE_TEXT, TEXTS: { N2_TXT, N3_TXT, N3B_TXT, F2_SHORT, F2_TXT, FOOT } };
 });

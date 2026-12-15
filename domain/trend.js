@@ -35,18 +35,6 @@
     return { kg: last.kg, source: 'latest28d' };
   }
 
-  function weightRate(markers, dateIso) {
-    const pts = points(markers, dateIso, 13);
-    const n = pts.length;
-    if (n < 3) return null;
-    const mx = pts.reduce((s, p) => s + p.rel, 0) / n;
-    const my = pts.reduce((s, p) => s + p.kg, 0) / n;
-    let sxx = 0, sxy = 0;
-    for (const p of pts) { sxx += (p.rel - mx) ** 2; sxy += (p.rel - mx) * (p.kg - my); }
-    if (sxx === 0 || my === 0) return null;
-    return { pctPerWeek: (sxy / sxx) * 7 / my * 100, n };
-  }
-
   function bodyFatFor(markers, dateIso) {
     const end = dayNumber(dateIso);
     let best = null;
@@ -60,5 +48,5 @@
     return best;
   }
 
-  return { weightFor, weightRate, bodyFatFor };
+  return { weightFor, bodyFatFor };
 });
