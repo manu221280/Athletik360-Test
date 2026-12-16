@@ -157,7 +157,8 @@
 
   // D1 bis D3: Protokoll der Anpassungen (neueste zuerst, höchstens 50) und Rückgängig (nur der neueste angenommene Eintrag, bis 7 Tage).
   const MAX_DECISIONS = 50, UNDO_DAYS = 7;
-  const targetKey = (ruleId) => (ruleId === 'E6g' ? 'gain' : 'weightLoss');
+  // P6c: Einträge mit target 'maintain' (Vorschlag bei schneller Abnahme ohne Defizit) wirken auf nutrition.maintain.
+  const targetKey = (ruleId, target) => (target === 'maintain' ? 'maintain' : ruleId === 'E6g' ? 'gain' : 'weightLoss');
   let decisionSeq = 0;
   function newDecisionId(date) { decisionSeq += 1; return `${date}-${Date.now().toString(36)}-${decisionSeq}`; }
 
@@ -166,6 +167,7 @@
     if (e.prevAdjustedAt) entry.prevAdjustedAt = e.prevAdjustedAt;
     if (e.since) entry.since = e.since;
     if (e.undoes) entry.undoes = e.undoes;
+    if (e.target === 'maintain') entry.target = 'maintain';
     const list = [entry, ...(Array.isArray(nutrition.decisions) ? nutrition.decisions : [])].slice(0, MAX_DECISIONS);
     return { ...nutrition, decisions: list };
   }
@@ -177,7 +179,7 @@
     if (list.some((x) => x && x.status === 'undone' && x.undoes === e.id)) return null;
     const age = dayNumber(dateIso) - dayNumber(e.date);
     if (!(age >= 0 && age <= UNDO_DAYS)) return null;
-    const obj = nutrition[targetKey(e.ruleId)];
+    const obj = nutrition[targetKey(e.ruleId, e.target)];
     // Nur das Objekt, das diese Übernahme geändert hat (nicht ein später neu angelegtes).
     if (!obj || typeof obj !== 'object' || obj.adjustedAt !== e.date) return null;
     // Ruhendes gain (außerhalb des Überschusses): adjustKcal wirkt gerade nicht, also kein Rückgängig.
@@ -189,12 +191,12 @@
   function undoDecision(nutrition, dateIso) {
     const e = undoableDecision(nutrition, dateIso);
     if (!e) return null;
-    const key = targetKey(e.ruleId);
+    const key = targetKey(e.ruleId, e.target);
     const obj = { ...nutrition[key], adjustKcal: (Number.isFinite(nutrition[key].adjustKcal) ? nutrition[key].adjustKcal : 0) - e.delta };
     if (e.prevAdjustedAt) obj.adjustedAt = e.prevAdjustedAt; else delete obj.adjustedAt;
     // Derselbe Vorschlag soll nicht sofort wieder auf der Karte stehen.
     const dismissed = { ...(nutrition.dismissed || {}), [e.ruleId]: dateIso };
-    return recordDecision({ ...nutrition, [key]: obj, dismissed }, { date: dateIso, ruleId: e.ruleId, text: e.text, delta: e.delta, status: 'undone', undoes: e.id });
+    return recordDecision({ ...nutrition, [key]: obj, dismissed }, { date: dateIso, ruleId: e.ruleId, text: e.text, delta: e.delta, status: 'undone', undoes: e.id, target: e.target });
   }
 
   const STATUS_DE = { accepted: 'übernommen', dismissed: 'ausgeblendet', undone: 'rückgängig gemacht' };

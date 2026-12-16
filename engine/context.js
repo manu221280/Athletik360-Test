@@ -17,6 +17,7 @@
 
   const fin = (x) => typeof x === 'number' && Number.isFinite(x);
   const clamp = (x, lo, hi) => Math.min(hi, Math.max(lo, x));
+  const MAINTAIN_MAX = 300;
 
   function shiftDay(iso, days) {
     const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(iso));
@@ -72,7 +73,11 @@
       const adjust = fin(wl.adjustKcal) ? wl.adjustKcal : 0;
       deficit = clamp(clamp(kg * pct / 100 * 7700 / 7, 0, safety.MAX_DEFICIT) - adjust, 0, safety.MAX_DEFICIT);
     }
-    const base = mode === 'deficit' ? tdee - deficit : mode === 'surplus' ? tdee * 1.10 + (nutrition.gain && !nutrition.gain.inactiveSince && fin(nutrition.gain.adjustKcal) ? nutrition.gain.adjustKcal : 0) : tdee;
+    // P6c: angenommener Vorschlag bei schneller Abnahme ohne Defizit. Wirkt nur ohne Defizit, mit demselben
+    // Abnahmewunsch (since) und außerhalb der Schutzgruppen (dieselbe Funktion wie die Regeln, Regel 8).
+    const mt = nutrition.maintain;
+    const maintainAdd = mode === 'maintain' && wl && mt && mt.since === wl.since && fin(mt.adjustKcal) && mt.adjustKcal > 0 && !energyRules.protectedGroup(safe) ? Math.min(mt.adjustKcal, MAINTAIN_MAX) : 0;
+    const base = mode === 'maintain' ? tdee + maintainAdd : mode === 'deficit' ? tdee - deficit : mode === 'surplus' ? tdee * 1.10 + (nutrition.gain && !nutrition.gain.inactiveSince && fin(nutrition.gain.adjustKcal) ? nutrition.gain.adjustKcal : 0) : tdee;
     const target = base + safe.extraKcal;
 
     ctx.energy = {

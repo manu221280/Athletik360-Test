@@ -182,11 +182,20 @@
           sources: [], evidence: 'C', kind: 'Erfahrungswert', needsDeficit: false,
         }));
       } else if (ctx.energy.mode !== 'deficit') {
+        // P6b/P6c: kein Befehl zum Essen. Erhöhung nur als Vorschlag mit Übernehmen (Regel 3), höchstens 300 kcal,
+        // frühestens 14 Tage nach der letzten Übernahme. Gespeichert in nutrition.maintain.
+        const mt = input && input.nutrition && input.nutrition.maintain;
+        const mtOn = mt && wl && mt.since === wl.since;
+        const mtKcal = mtOn && Number.isFinite(mt.adjustKcal) ? mt.adjustKcal : 0;
+        const mtAdj = mtOn ? dayNumber(mt.adjustedAt) : NaN;
+        const mtCool = Number.isFinite(mtAdj) && dayNumber(dateIso) - mtAdj < 14;
+        const offer = mtKcal + STEP <= 300 && !mtCool;
+        const base = ((ctx.safety && ctx.safety.reasons) || []).some((x) => x && x.id === 'S7' && /^In der Saison/.test(x.text))
+          ? 'Du nimmst schnell ab, obwohl in der Saison kein Defizit geplant ist. Das kann auf zu wenig Energie hindeuten. Lass das ärztlich abklären.'
+          : 'Du nimmst schnell ab, obwohl kein Defizit geplant ist. Das kann auf zu wenig Energie hindeuten. Lass das ärztlich abklären.';
         recs.push(rec('S5', 'health', 80, {
-          // P6b: kein Befehl zum Essen. Das Energieziel bleibt; ein Vorschlag käme nur über Übernehmen (Regel 3).
-          text: ((ctx.safety && ctx.safety.reasons) || []).some((x) => x && x.id === 'S7' && /^In der Saison/.test(x.text))
-            ? 'Du nimmst schnell ab, obwohl in der Saison kein Defizit geplant ist. Das kann auf zu wenig Energie hindeuten. Lass das ärztlich abklären.'
-            : 'Du nimmst schnell ab, obwohl kein Defizit geplant ist. Das kann auf zu wenig Energie hindeuten. Lass das ärztlich abklären.',
+          text: offer ? base + ' Vorschlag: ' + STEP + ' kcal mehr pro Tag.' : base,
+          action: offer ? { type: 'adjustKcal', delta: STEP, target: 'maintain' } : null,
           reason: 'Mehr als 1 % pro Woche im Gewichtstrend der letzten 2 Wochen liegt über dem üblichen Bereich. Ohne eingeplantes Defizit kann eine ärztliche Abklärung sinnvoll sein.',
           sources: ['helms2014'], evidence: 'A', kind: 'Erfahrungswert', needsDeficit: false,
         }));
