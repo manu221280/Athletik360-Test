@@ -64,7 +64,8 @@
 
   // V1: Gewichtstrend aus Wochenmitteln, eine Funktion für alle Stellen (Regel 6, 8).
   // days 28: Verlauf, Rückblick, E6g (mindestens 4 Werte, 14 Tage Spanne).
-  // days 14: E6, S5, Ziel "Aktuell" (Wochenmittel der letzten 7 Tage gegen die 7 Tage davor, je Woche mindestens 2 Messungen).
+  // days 14: E6, S5, Ziel "Aktuell" (Wochenmittel der letzten 7 Tage gegen die 7 Tage davor, je Woche mindestens 2 Messungen;
+  // S5 verlangt zusätzlich perWeekMin >= 4, P6e).
   // pctPerWeek ist auf 0,1 gerundet; Entscheidungen nutzen genau diesen Wert (Regel 9).
   function weightTrend(markers, dateIso, days, opts) {
     const len = Number.isInteger(days) && days >= 14 ? days : 28;
@@ -103,7 +104,9 @@
       kgChange: round(slope * (newest.midDay - oldest.midDay), 0.1),
       latestKg: round(newest.kg, 0.1),
       n: inWin.length,
-      weeks: n
+      weeks: n,
+      // P6e: kleinste Zahl an Werten in einer Woche des Fensters (für die Mindestzahl des Hinweises S5)
+      perWeekMin: Math.min(...wm.map((w) => w.n))
     };
   }
 

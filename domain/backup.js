@@ -9,6 +9,17 @@
   const iso = (v) => typeof v === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(v) && !Number.isNaN(Date.parse(v + 'T12:00:00Z'));
   const days = (a, b) => Math.round((Date.parse(b + 'T12:00:00Z') - Date.parse(a + 'T12:00:00Z')) / DAY);
 
+  // S1e: Kennung der Sicherung. Schema 3 seit 17.12.2026; ältere Sicherungen haben keine Kennung (gelten als älter).
+  const SCHEMA_VERSION = 3;
+  function importCheck(j) {
+    const v = j && Number.isInteger(j.schemaVersion) ? j.schemaVersion : null;
+    if (v !== null && v > SCHEMA_VERSION) {
+      const app = j && typeof j.appVersion === 'string' && j.appVersion ? `, App ${j.appVersion}` : '';
+      return { ok: false, message: `Diese Sicherung stammt aus einer neueren Version der App (Schema ${v}${app}). Diese Version kann sie nicht sicher lesen. Es wurde nichts geändert.` };
+    }
+    return { ok: true };
+  }
+
   function exportDue(info, todayIso, hasData) {
     if (!hasData) return false;
     const i = info || {};
@@ -26,5 +37,5 @@
     } catch (e) { return 'denied'; }
   }
 
-  return { EVERY_DAYS, SNOOZE_DAYS, exportDue, requestPersist };
+  return { EVERY_DAYS, SNOOZE_DAYS, SCHEMA_VERSION, importCheck, exportDue, requestPersist };
 });

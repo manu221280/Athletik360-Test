@@ -17,8 +17,7 @@
 
   const fin = (x) => typeof x === 'number' && Number.isFinite(x);
   const clamp = (x, lo, hi) => Math.min(hi, Math.max(lo, x));
-  const MAINTAIN_MAX = 300;
-
+  
   function shiftDay(iso, days) {
     const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(iso));
     if (!m) return iso;
@@ -40,7 +39,9 @@
     const safe = safety.evaluate(input, dateIso);
     // Gewichtstrend über 2 Wochen aus Wochenmitteln (dieselbe Funktion wie Verlauf und Rückblick).
     const rate = progress.weightTrend(markers, dateIso, 14);
-    const ctx = { person: null, energy: null, macros: null, trend: rate, safety: safe, recommendations: [], missing, ev: null, ageKnown: energyRules.ageKnown(input) };
+    // S1e: das 14-Tage-Fenster davor, für S5 (zwei Fenster)
+    const ratePrev = progress.weightTrend(markers, shiftDay(dateIso, -14), 14);
+    const ctx = { person: null, energy: null, macros: null, trend: rate, trendPrev: ratePrev, safety: safe, recommendations: [], missing, ev: null, ageKnown: energyRules.ageKnown(input) };
     if (bodyOk) {
       ctx.person = { age: energy.ageOn(b.birthYear, dateIso), weightKg: w ? w.kg : null, weightSource: w ? w.source : null };
     }
@@ -75,9 +76,9 @@
     }
     // P6c: angenommener Vorschlag bei schneller Abnahme ohne Defizit. Wirkt nur ohne Defizit, mit demselben
     // Abnahmewunsch (since) und außerhalb der Schutzgruppen (dieselbe Funktion wie die Regeln, Regel 8).
-    const mt = nutrition.maintain;
-    const maintainAdd = mode === 'maintain' && wl && mt && mt.since === wl.since && fin(mt.adjustKcal) && mt.adjustKcal > 0 && !energyRules.protectedGroup(safe) ? Math.min(mt.adjustKcal, MAINTAIN_MAX) : 0;
-    const base = mode === 'maintain' ? tdee + maintainAdd : mode === 'deficit' ? tdee - deficit : mode === 'surplus' ? tdee * 1.10 + (nutrition.gain && !nutrition.gain.inactiveSince && fin(nutrition.gain.adjustKcal) ? nutrition.gain.adjustKcal : 0) : tdee;
+    const maintainAdd = mode === 'maintain' ? energyRules.maintainKcal(input, safe) : 0;
+    const gainAdd = mode === 'surplus' ? energyRules.gainKcal(nutrition.gain, tdee) : { kcal: 0, capped: false, stored: 0 };
+    const base = mode === 'maintain' ? tdee + maintainAdd : mode === 'deficit' ? tdee - deficit : mode === 'surplus' ? tdee * 1.10 + gainAdd.kcal : tdee;
     const target = base + safe.extraKcal;
 
     ctx.energy = {
@@ -85,7 +86,7 @@
       surplusRange: mode === 'surplus' ? [1.1, 1.2] : null,
       bodyFatPct: bm.method === 'cunningham' ? bf.pct : null,
       ffmKg: bm.method === 'cunningham' ? ffmKg : null,
-      extraKcal: safe.extraKcal, target, kind: 'Startwert (Schätzung)',
+      extraKcal: safe.extraKcal, maintainKcal: maintainAdd, gainKcal: gainAdd.kcal, gainCapped: gainAdd.capped, target, kind: 'Startwert (Schätzung)',
     };
     // Im Überschuss wirkt der Zuschlag mal 1,1 auf das Energieziel.
     if (bonusDelta) ctx.energy.bonusChange = { deltaKcal: bonusDelta, deltaTargetKcal: Math.round(bonusDelta * (mode === 'surplus' ? 1.1 : 1)) };

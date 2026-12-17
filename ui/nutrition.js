@@ -26,6 +26,7 @@
     tooFast: 'Dein Tempo liegt über dem üblichen Bereich. Das kann den Muskelerhalt erschweren.',
   };
 
+  const UNSURE_RATE = 'Mit weniger als 4 Wiegungen pro Woche ist diese Rate unsicher.';
   function goalHTML(ctx, nutrition, dateIso) {
     const wl = nutrition && nutrition.weightLoss;
     if (!wl || !Number.isFinite(wl.targetKg) || !wl.targetDate) return '';
@@ -50,6 +51,9 @@
       if (dayNumber(wl.targetDate) - dayNumber(dateIso) < 28) out += `<p class="hint nutri-hint">${esc('Bis zum Zieldatum sind es weniger als 4 Wochen. So kurz schwankt das Gewicht stark, das Tempo ist nur grob.')}</p>`;
       const r = ctx.trend && ctx.trend.pctPerWeek;
       if (Number.isFinite(r)) out += line(`Aktuell: etwa ${(r < 0 ? '−' : r > 0 ? '+' : '')}${num1(Math.abs(r))} % pro Woche.`);
+      // S1e: Rate über 1 % pro Woche, aber zu wenige Werte für den Hinweis S5. Nur außerhalb der Schutzgruppen und bei
+      // bekanntem Alter; dort kein Aufruf zu häufigerem Wiegen.
+      if (Number.isFinite(r) && -Math.round(r * 10) / 10 >= 1.0 && ctx.trend.perWeekMin < energyRules.FAST_MIN_PER_WEEK && !energyRules.protectedView(ctx)) out += line(UNSURE_RATE);
     }
     if (!out) return '';
     return out + '<p class="hint nutri-hint">Das Ziel ändert dein Energieziel nicht. Die App bleibt im üblichen Bereich.</p>';
@@ -165,11 +169,23 @@
   function recordDecision(nutrition, e) {
     const entry = { id: e.id || newDecisionId(e.date), date: e.date, ruleId: e.ruleId, text: e.text, delta: Number.isFinite(e.delta) ? e.delta : null, status: e.status };
     if (e.prevAdjustedAt) entry.prevAdjustedAt = e.prevAdjustedAt;
+    if (Number.isFinite(e.prevAdjustKcal)) entry.prevAdjustKcal = e.prevAdjustKcal;
     if (e.since) entry.since = e.since;
     if (e.undoes) entry.undoes = e.undoes;
     if (e.target === 'maintain') entry.target = 'maintain';
     const list = [entry, ...(Array.isArray(nutrition.decisions) ? nutrition.decisions : [])].slice(0, MAX_DECISIONS);
     return { ...nutrition, decisions: list };
+  }
+
+  // Neuer gespeicherter Wert beim Übernehmen. Beim Aufbau mit gekappter Anpassung (gainKcal) rechnet die Änderung vom
+  // wirksamen Wert, damit „150 kcal weniger“ das Ziel wirklich um 150 senkt (Prüfer-Befund B1). Sonst: gespeichert plus Änderung.
+  function acceptAdjust(obj, key, delta, tdee) {
+    const stored = obj && Number.isFinite(obj.adjustKcal) ? obj.adjustKcal : 0;
+    if (key === 'gain') {
+      const g = energyRules.gainKcal(obj, tdee);
+      if (g.capped) return Math.round(g.kcal + delta);
+    }
+    return stored + delta;
   }
 
   function undoableDecision(nutrition, dateIso) {
@@ -192,7 +208,8 @@
     const e = undoableDecision(nutrition, dateIso);
     if (!e) return null;
     const key = targetKey(e.ruleId, e.target);
-    const obj = { ...nutrition[key], adjustKcal: (Number.isFinite(nutrition[key].adjustKcal) ? nutrition[key].adjustKcal : 0) - e.delta };
+    // Mit gemerktem Vorwert genau zurück (auch nach gekapptem Übernehmen), sonst wie bisher minus Änderung.
+    const obj = { ...nutrition[key], adjustKcal: Number.isFinite(e.prevAdjustKcal) ? e.prevAdjustKcal : (Number.isFinite(nutrition[key].adjustKcal) ? nutrition[key].adjustKcal : 0) - e.delta };
     if (e.prevAdjustedAt) obj.adjustedAt = e.prevAdjustedAt; else delete obj.adjustedAt;
     // Derselbe Vorschlag soll nicht sofort wieder auf der Karte stehen.
     const dismissed = { ...(nutrition.dismissed || {}), [e.ruleId]: dateIso };
@@ -213,8 +230,11 @@
     return `<details class="nutri-why nutri-log"><summary>Bisherige Anpassungen</summary><ul class="nutri-src">${rows}</ul></details>`;
   }
 
-  function gainTxt(nutrition) {
-    const adj = nutrition && nutrition.gain && !nutrition.gain.inactiveSince && Number(nutrition.gain.adjustKcal);
+  function gainTxt(nutrition, e) {
+    const stored = nutrition && nutrition.gain && !nutrition.gain.inactiveSince && Number(nutrition.gain.adjustKcal);
+    // Anzeige folgt dem wirksamen Wert (Regel 9, Prüfer-Befund B3)
+    const adj = e && Number.isFinite(e.gainKcal) ? e.gainKcal : stored;
+    if (e && e.gainCapped && Number.isFinite(adj)) return `Muskelaufbau: 20 % über dem Bedarf. Das ist die obere Grenze, deine übernommene Anpassung von plus ${num(stored)} kcal wird dafür auf plus ${num(Math.round(e.gainKcal))} kcal gekürzt.`;
     if (!Number.isFinite(adj) || adj === 0) return 'Muskelaufbau: 10 % über dem Bedarf (Bereich 10 bis 20 %).';
     return `Muskelaufbau: 10 % über dem Bedarf ${adj > 0 ? 'plus' : 'minus'} ${num(Math.abs(adj))} kcal angepasst.`;
   }
@@ -297,7 +317,7 @@
       : `Formel: ${e.method === 'tenHaaf' ? 'Ten-Haaf-Formel (Alter 18 bis 35)' : 'Harris-Benedict-Formel'}, Grundumsatz ca. ${num(Math.round(e.bmr))} kcal`;
     const carbLi = `Kohlenhydrate: ${num((c.perKg || [3, 5])[0])} bis ${num((c.perKg || [3, 5])[1])} g pro kg Körpergewicht`;
     const bfLi = (cunn || sf.pregnant || (ctx.person && ctx.person.age < 18)) ? '' : '<li>Trägst du unter Analyse deinen Körperfettanteil ein, rechnet die App genauer.</li>';
-    const modeTxt = e.mode === 'deficit' ? `Abnehmen: ${num(Math.round(e.deficit))} kcal unter dem Bedarf.` : e.mode === 'surplus' ? gainTxt(nutrition) : 'Gewicht halten.';
+    const modeTxt = e.mode === 'deficit' ? `Abnehmen: ${num(Math.round(e.deficit))} kcal unter dem Bedarf.` : e.mode === 'surplus' ? gainTxt(nutrition, e) : e.maintainKcal > 0 ? `Gewicht halten, plus ${num(e.maintainKcal)} kcal übernommen.` : 'Gewicht halten.';
     const palLegacyLi = (Number(e.palBonusLegacyKcal) > Number(e.palBonusKcal || 0)) ? `<li>${esc('Der Bewegungszuschlag zählt jetzt nur Einheiten mit abgehaktem Satz und Dauer ab 30 Minuten, deshalb ist dein Energieziel niedriger.')}</li>` : '';
     // Bedingungen des Zuschlags (Referenzwert, Quelle nur auf der Quellen-Seite).
     const life = nutrition.lifeStage || {};
@@ -429,5 +449,5 @@
     return { ok: true, value };
   }
 
-  return { cardHTML, formHTML, readForm, syncGain, syncWeightLoss, r3Rec, recordDecision, undoableDecision, undoDecision, decisionLine, decisionsHTML, PACE_TEXT, TEXTS: { N2_TXT, N3_TXT, N3B_TXT, F2_SHORT, F2_TXT, FOOT } };
+  return { acceptAdjust, cardHTML, formHTML, readForm, syncGain, syncWeightLoss, r3Rec, recordDecision, undoableDecision, undoDecision, decisionLine, decisionsHTML, PACE_TEXT, TEXTS: { N2_TXT, N3_TXT, N3B_TXT, F2_SHORT, F2_TXT, FOOT } };
 });

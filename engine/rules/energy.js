@@ -45,6 +45,43 @@
   }
 
   // E6g nie in den Schutzgruppen, im Taper (S7) oder bei gesperrtem Überschuss.
+  // P6c/P6d: wirksame Erhaltungs-Erhöhung in kcal (0 bis 300). Eine Funktion für Energieziel und Regel S5 (Regel 8).
+  // Gilt nur mit demselben Abnahmewunsch (since), außerhalb der Schutzgruppen und nur, wenn sie nach dem letzten
+  // Wiedereintritt ins Defizit (weightLoss.resumedAt) übernommen wurde. Ob gerade ein Defizit läuft, prüft der Aufrufer.
+  const MAINTAIN_MAX = 300;
+  function maintainKcal(input, safe) {
+    const n = input && input.nutrition;
+    const wl = n && n.weightLoss, mt = n && n.maintain;
+    if (!wl || !mt || typeof mt !== 'object' || mt.since !== wl.since) return 0;
+    if (!Number.isFinite(mt.adjustKcal) || mt.adjustKcal <= 0 || protectedGroup(safe)) return 0;
+    if (wl.resumedAt && !(dayNumber(mt.adjustedAt) >= dayNumber(wl.resumedAt))) return 0;
+    return Math.min(mt.adjustKcal, MAINTAIN_MAX);
+  }
+
+  // P6e: Hinweis „schnell abgenommen“ (S5) nur mit mindestens 4 Werten pro Woche im 14-Tage-Fenster.
+  // Rauschtest mit konstantem Gewicht: mit 2 oder 3 Werten pro Woche bei 0,6 kg Tagesrauschen über 5 % Fehlalarme.
+  const FAST_MIN_PER_WEEK = 4;
+  // Ein Fenster: Trend aus dem Kontext (derselbe gerundete Wert, der angezeigt wird, Regel 8 und 9).
+  function fastWindow(tr) {
+    return !!tr && Number.isFinite(tr.pctPerWeek) && tr.perWeekMin >= FAST_MIN_PER_WEEK && -Math.round(tr.pctPerWeek * 10) / 10 >= 1.0;
+  }
+  // S1e: Der Befund muss in zwei aufeinanderfolgenden 14-Tage-Fenstern bestehen. Muster-Simulation mit Wochenende
+  // und 28-Tage-Schwankung (Manuels Annahmen): ein Fenster etwa 27 % Fehlalarme, zwei Fenster unter 1 %.
+  function fastLoss(tr, trPrev) {
+    return fastWindow(tr) && fastWindow(trPrev);
+  }
+
+  // Stufe 1: wirksame Aufbau-Anpassung. adjustKcal ist fest in kcal; sinkt der Bedarf, wird sie auf 10 % des Bedarfs
+  // gekürzt, damit der Überschuss höchstens 20 % bleibt. Gespeicherte Werte bleiben unverändert. Eine Funktion für Ziel,
+  // Regel E6g und Anzeige (Regel 8 und 9).
+  function gainKcal(gain, tdee) {
+    if (!gain || typeof gain !== 'object' || gain.inactiveSince || !Number.isFinite(gain.adjustKcal) || !Number.isFinite(tdee)) return { kcal: 0, capped: false, stored: 0 };
+    const max = tdee * 0.10;
+    // Nur nach oben gekappt; ältere negative Werte (P5) wirken wie bisher.
+    const kcal = Math.min(gain.adjustKcal, max);
+    return { kcal, capped: gain.adjustKcal > max + 1e-9, stored: gain.adjustKcal };
+  }
+
   function gainAllowed(ctx) {
     const sf = ctx.safety || {};
     if (sf.noSurplus || protectedGroup(sf)) return false;
@@ -128,7 +165,7 @@
         const known = ly === 'lt1' || ly === '1to3' || ly === 'gt3';
         // Die ausdrückliche Antwort gewinnt; 'beginner' zählt nur, wenn liftingYears fehlt.
         const advanced = known ? ly === 'gt3' : !beginner;
-        const adj = Number.isFinite(gain.adjustKcal) ? gain.adjustKcal : 0;
+        const adj = gainKcal(gain, ctx.energy.tdee).kcal;
         const surplusKcal = ctx.energy.tdee * 0.10 + adj;
         if (t.pctPerWeek < 0) {
           recs.push(rec('E6g', 'body', 50, {
@@ -173,7 +210,7 @@
     }
 
     // S5 nur bei Abnahme. In Schwangerschaft, Stillzeit und nach der Geburt kein Hinweis (Paket G).
-    if (wl && trendOk && -rate >= 1.0 && !pregnancyGroup(ctx.safety)) {
+    if (wl && fastLoss(ctx.trend, ctx.trendPrev) && !pregnancyGroup(ctx.safety)) {
       if (protectedGroup(ctx.safety)) {
         // Schutzgruppen (unter 18, Warnzeichen, Abklärung): keine Rate und keine Essensmenge, nur der Hinweis auf Abklärung.
         recs.push(rec('S5', 'health', 80, {
@@ -184,12 +221,10 @@
       } else if (ctx.energy.mode !== 'deficit') {
         // P6b/P6c: kein Befehl zum Essen. Erhöhung nur als Vorschlag mit Übernehmen (Regel 3), höchstens 300 kcal,
         // frühestens 14 Tage nach der letzten Übernahme. Gespeichert in nutrition.maintain.
-        const mt = input && input.nutrition && input.nutrition.maintain;
-        const mtOn = mt && wl && mt.since === wl.since;
-        const mtKcal = mtOn && Number.isFinite(mt.adjustKcal) ? mt.adjustKcal : 0;
-        const mtAdj = mtOn ? dayNumber(mt.adjustedAt) : NaN;
+        const mtKcal = maintainKcal(input, ctx.safety);
+        const mtAdj = mtKcal > 0 ? dayNumber(input.nutrition.maintain.adjustedAt) : NaN;
         const mtCool = Number.isFinite(mtAdj) && dayNumber(dateIso) - mtAdj < 14;
-        const offer = mtKcal + STEP <= 300 && !mtCool;
+        const offer = mtKcal + STEP <= MAINTAIN_MAX && !mtCool;
         const base = ((ctx.safety && ctx.safety.reasons) || []).some((x) => x && x.id === 'S7' && /^In der Saison/.test(x.text))
           ? 'Du nimmst schnell ab, obwohl in der Saison kein Defizit geplant ist. Das kann auf zu wenig Energie hindeuten. Lass das ärztlich abklären.'
           : 'Du nimmst schnell ab, obwohl kein Defizit geplant ist. Das kann auf zu wenig Energie hindeuten. Lass das ärztlich abklären.';
@@ -215,5 +250,5 @@
     return recs;
   }
 
-  return { evaluate, protectedGroup, protectedView, pregnancyGroup, ageKnown };
+  return { evaluate, protectedGroup, protectedView, pregnancyGroup, ageKnown, maintainKcal, MAINTAIN_MAX, fastLoss, fastWindow, FAST_MIN_PER_WEEK, gainKcal };
 });
